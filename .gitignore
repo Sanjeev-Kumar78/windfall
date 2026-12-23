@@ -1,0 +1,23 @@
+# Rust build output
+/target/
+/wf-target/
+
+# Environment and secrets
+.env
+.env.*
+*.pem
+*.key
+
+# Temporary and backup files
+*.tmp
+*.bak
+*.old
+*.wave*bak
+
+# Stray screenshots and captures (keep tracked repo assets)
+*.jpg
+*.jpeg
+*.png
+!assets/*.png
+!assets/*.jpg
+!assets/*.svg

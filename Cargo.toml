@@ -1,0 +1,41 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/windfall-core",
+    "crates/windfall-llm",
+    "crates/windfall-win",
+    "crates/windfall-agent",
+    "crates/windfall",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1"
+regex = "1"
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+reqwest = { version = "0.13", features = ["blocking", "json"] }
+crossbeam-channel = "0.5"
+parking_lot = "0.12"
+tracing = "0.1"
+directories = "6"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+windfall-core = { path = "crates/windfall-core" }
+windfall-llm = { path = "crates/windfall-llm" }
+windfall-win = { path = "crates/windfall-win" }
+windfall-agent = { path = "crates/windfall-agent" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
+panic = "unwind"

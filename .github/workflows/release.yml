@@ -1,0 +1,84 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (for example v1.0.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_TARGET_DIR: C:\wf-target
+
+jobs:
+  release:
+    name: Build & Publish Release
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run full test suite
+        run: cargo test --workspace --no-fail-fast
+
+      - name: Build standard release binary (with voice)
+        run: cargo build --release
+
+      - name: Stage standard binary
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item "C:\wf-target\release\windfall.exe" "dist\windfall-windows-x64.exe"
+          Copy-Item "C:\wf-target\release\windfall.exe" "dist\windfall.exe"
+
+      - name: Build lite release binary (no voice)
+        run: cargo build --release --no-default-features
+
+      - name: Stage lite binary and checksums
+        shell: pwsh
+        run: |
+          $tag = if ("${{ inputs.tag }}" -ne "") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          Copy-Item "C:\wf-target\release\windfall.exe" "dist\windfall-windows-x64-lite.exe"
+          Compress-Archive -Path "dist\windfall.exe", "README.md", "LICENSE" -DestinationPath "dist\windfall-$tag-windows-x64.zip" -Force
+          $sums = @(
+            "dist\windfall-windows-x64.exe",
+            "dist\windfall-windows-x64-lite.exe",
+            "dist\windfall-$tag-windows-x64.zip"
+          ) | ForEach-Object {
+            $h = (Get-FileHash $_ -Algorithm SHA256).Hash.ToLower()
+            "$h  $(Split-Path $_ -Leaf)"
+          }
+          $sums | Set-Content -Path "dist\SHA256SUMS.txt" -Encoding ascii
+          "TAG=$tag" >> $env:GITHUB_ENV
+          $isPre = if ($tag -match '-(alpha|beta|rc)') { "true" } else { "false" }
+          "IS_PRE=$isPre" >> $env:GITHUB_ENV
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          name: "Windfall ${{ env.TAG }}"
+          generate_release_notes: true
+          prerelease: ${{ env.IS_PRE }}
+          make_latest: ${{ env.IS_PRE == 'false' && 'true' || 'false' }}
+          files: |
+            dist/windfall-windows-x64.exe
+            dist/windfall-windows-x64-lite.exe
+            dist/windfall-${{ env.TAG }}-windows-x64.zip
+            dist/SHA256SUMS.txt
