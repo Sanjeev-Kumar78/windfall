@@ -59,6 +59,38 @@ fn make_way(x: i32, y: i32) -> Result<()> {
     Ok(())
 }
 
+/// NOCA-style state-binding check for Drive-mode point actions: refuse a
+/// blind click if a different app popped up over `(x, y)` since the last
+/// observation (prevents clicking the wrong app or a newly appeared dialog).
+fn is_stale_point_target(expected: Option<&WindowInfo>, actual: Option<&WindowInfo>) -> Option<String> {
+    let exp = expected?;
+    let act = actual?;
+    if act.pid == exp.pid || act.is_windfall() || exp.is_windfall() {
+        return None;
+    }
+    // Taskbar / Start / desktop shell popups are often owned by explorer.exe.
+    if act.exe.eq_ignore_ascii_case("explorer.exe") || exp.exe.eq_ignore_ascii_case("explorer.exe") {
+        return None;
+    }
+    // Same-monitor floating tooltips/menus without a title are allowed.
+    if winlist::is_floating(act) && act.title.trim().is_empty() {
+        return None;
+    }
+    let title: String = act.title.chars().take(48).collect();
+    Some(format!(
+        "stale_target: window at that point changed from {} to {} \"{title}\" since the last observe — call windfall_observe or switch first",
+        exp.exe, act.exe
+    ))
+}
+
+fn check_point_fresh(x: i32, y: i32, expected: Option<&WindowInfo>) -> Result<()> {
+    let actual = winlist::root_at(x, y);
+    if let Some(msg) = is_stale_point_target(expected, actual.as_ref()) {
+        bail!("{msg}");
+    }
+    Ok(())
+}
+
 /// Run a command that changes something. Returns a short result.
 pub fn execute(cmd: &Command, cx: &TurnCtx) -> Result<String> {
     let label = cmd.to_string();
@@ -97,6 +129,9 @@ pub fn execute(cmd: &Command, cx: &TurnCtx) -> Result<String> {
                 let (x, y) = point(cx, at)?;
                 if drive {
                     make_way(x, y)?;
+                    if matches!(at, Target::Point(..)) {
+                        check_point_fresh(x, y, cx.target)?;
+                    }
                 }
                 mark(x, y, &label);
                 if drive {
@@ -133,6 +168,7 @@ pub fn execute(cmd: &Command, cx: &TurnCtx) -> Result<String> {
                 let (bx, by) = cx.map.to_screen(*x2, *y2).map_err(|e| anyhow!("{e}"))?;
                 if drive {
                     make_way(ax, ay)?;
+                    check_point_fresh(ax, ay, cx.target)?;
                 }
                 if !drive {
                     bail!("drag needs Drive mode");
@@ -377,6 +413,29 @@ mod tests {
         assert_eq!(tab_part("CodeQuest and 9 more pages - Personal - Microsoft Edge", title), None);
         assert_eq!(tab_part("chrome", title), None);
         assert_eq!(tab_part("Assignment1.ipynb - Colab - Google Chrome", title), None);
+    }
+
+    #[test]
+    fn stale_point_target_blocks_unexpected_app_swap() {
+        use super::is_stale_point_target;
+        use windfall_core::Rect;
+        use windfall_win::WindowInfo;
+        let win = |pid: u32, exe: &str, title: &str| WindowInfo {
+            hwnd: pid as isize,
+            pid,
+            exe: exe.into(),
+            title: title.into(),
+            class: String::new(),
+            rect: Rect::new(0, 0, 800, 600),
+        };
+        let paint = win(100, "mspaint.exe", "Untitled - Paint");
+        let chrome = win(200, "chrome.exe", "Inbox - Chrome");
+        let explorer = win(300, "explorer.exe", "Taskbar");
+        assert!(is_stale_point_target(Some(&paint), Some(&paint)).is_none());
+        assert!(is_stale_point_target(Some(&paint), Some(&explorer)).is_none());
+        let err = is_stale_point_target(Some(&paint), Some(&chrome)).expect("must reject different app");
+        assert!(err.contains("stale_target"));
+        assert!(err.contains("chrome.exe"));
     }
 }
 
