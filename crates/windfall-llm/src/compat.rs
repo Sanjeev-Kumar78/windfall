@@ -7,6 +7,7 @@ use anyhow::{bail, Result};
 use serde_json::{json, Value};
 use windfall_core::prompt::{Role, TurnRequest};
 
+#[derive(Clone)]
 pub struct Compat {
     vendor: String,
     base: String,
@@ -50,6 +51,10 @@ impl Compat {
 }
 
 impl Planner for Compat {
+    fn duplicate(&self) -> Option<Box<dyn Planner>> {
+        Some(Box::new(self.clone()))
+    }
+
     fn name(&self) -> String {
         format!("{}:{}", self.vendor, self.model)
     }

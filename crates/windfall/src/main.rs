@@ -85,6 +85,12 @@ enum Cmd {
         #[arg(default_value = "gemini")]
         vendor: String,
     },
+    /// Time each part of a planner turn. The model gets a drawn test picture, never your screen.
+    Speed {
+        /// vendor:model to time instead of the configured one.
+        #[arg(short, long)]
+        provider: Option<String>,
+    },
     /// How well fast decisions (Gemini Decision 2) agreed with the planner, and how fast they were.
     DecideStats,
     /// List open windows and which one Windfall would act in (reads only; nothing is captured).
@@ -199,6 +205,73 @@ pub fn make_agent(cfg: &Config, mode: Mode, provider: Option<&str>) -> Result<Ag
     Ok(agent)
 }
 
+/// `windfall speed`: where a planner turn's time goes.
+fn speed(cfg: &Config, provider: Option<&str>) -> Result<()> {
+    use windfall_core::prompt::{build_turn, Observation, TurnInput};
+    use windfall_core::{Mapping, Rect};
+    let t = std::time::Instant::now();
+    match Agent::new(cfg.clone(), Mode::DryRun, None).observe_now(None) {
+        Ok(_) => println!("read the screen (stays on this PC): {} ms", t.elapsed().as_millis()),
+        Err(e) => println!("read the screen: {e}"),
+    }
+    // A plain grey picture with one light button.
+    let rect = Rect::new(0, 0, 1280, 720);
+    let mut rgba = vec![70u8; 1280 * 720 * 4];
+    for y in 330..390 {
+        for x in 560..720 {
+            rgba[(y * 1280 + x) * 4..][..3].fill(230);
+        }
+    }
+    let frame = windfall_win::capture::Frame { rect, rgba };
+    let image = windfall_agent::observe::encode(&frame, &Mapping::fit(rect, 1280), cfg.vision.jpeg_quality)?;
+    let obs = Observation {
+        app: "test.exe".into(),
+        title: "Test".into(),
+        display: "Display 1 of 1, screenshot 1280x720.".into(),
+        elements: "#1 btn \"Save\" 640,360\n".into(),
+        image: Some(image),
+        ..Default::default()
+    };
+    let req = build_turn(&TurnInput {
+        mode: Mode::Background,
+        task: "Press Save",
+        app_notes: &[],
+        memory: &[],
+        history: &[],
+        last_results: "",
+        obs: &obs,
+        history_turns: 0,
+        context_tokens: cfg.agent.context_tokens,
+        max_output_tokens: cfg.agent.max_output_tokens,
+        effort: &cfg.agent.effort,
+    });
+    let mut planner = windfall_llm::make_planner(provider.unwrap_or(&cfg.provider), cfg, &key_lookup)?;
+    println!("model: {}", planner.name());
+    planner.warm();
+    for i in 1..=3 {
+        let mut text = String::new();
+        let r = planner.plan(&req, &mut |d| {
+            text.push_str(d);
+            true
+        });
+        if let Some(n) = planner.take_notice() {
+            println!("  {n}");
+        }
+        match r {
+            Ok(u) => println!(
+                "turn {i}: first words {} ms, finished {} ms, {} tokens in, {} out: {}",
+                u.first_token_ms.unwrap_or(0),
+                u.total_ms,
+                u.input_tokens,
+                u.output_tokens,
+                text.trim().replace('\n', "; ")
+            ),
+            Err(e) => println!("turn {i}: {e:#}"),
+        }
+    }
+    Ok(())
+}
+
 /// Live modes need the Esc-twice hooks.
 pub fn prepare_live(mode: Mode) -> Result<()> {
     windfall_win::hooks::Hooks::install().or_else(|e| if mode.acts() { Err(e) } else { Ok(()) })?;
@@ -219,11 +292,22 @@ fn hide_console_if_double_clicked() {
     }
 }
 
+/// `WINDFALL_TIMING=1` prints how long each start-up step took.
+pub fn timing(step: &str) {
+    static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let t0 = T0.get_or_init(std::time::Instant::now);
+    if std::env::var_os("WINDFALL_TIMING").is_some() {
+        eprintln!("[{:>6} ms] {step}", t0.elapsed().as_millis());
+    }
+}
+
 fn main() {
+    timing("main");
     // Keep disk use flat: condense finished run logs from earlier sessions now,
     // and this session's when it closes (see windfall-agent::housekeeping).
     let cfg = Config::load().unwrap_or_default();
     windfall_agent::housekeeping::sweep(&cfg, false);
+    timing("housekeeping done");
     let r = real_main();
     windfall_agent::housekeeping::sweep(&cfg, true);
     if let Err(e) = r {
@@ -339,6 +423,7 @@ fn real_main() -> Result<()> {
             }
             Ok(())
         }
+        Cmd::Speed { provider } => speed(&cfg, provider.as_deref()),
         Cmd::DecideCheck { task } => decide_check(&cfg, &task),
         Cmd::Windows { find } => {
             use windfall_win::winlist;
@@ -470,13 +555,14 @@ fn explore(cfg: &Config, app: Option<String>, deep: bool) -> Result<()> {
         }
     };
     println!("Exploring {} \"{}\"{}", target.exe, target.title, if deep { " (deep: tabs and menus; Esc twice stops)" } else { "" });
-    let map = knowledge::explore(&target, deep, &|p| println!("  · {p}"))?;
-    let path = map.save()?;
+    let (map, report) = knowledge::learn(&target, deep, &|p| println!("  · {p}"))?;
+    let path = knowledge::AppMap::path(&map.exe);
+    println!("{report}");
     for (section, items) in &map.sections {
         println!("[{section}] {} controls", items.len());
     }
     println!("{} controls saved to {}", map.count(), path.display());
-    println!("Tasks in {} now start with: {}", map.exe, map.summary(300));
+    println!("Tasks in {} now start with: {}", map.exe, map.summary("", 300));
     Ok(())
 }
 

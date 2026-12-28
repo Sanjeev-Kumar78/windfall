@@ -35,6 +35,7 @@ pub fn condense(name: &str, body: &str) -> Option<Value> {
     let (mut task, mut done, mut turns) = (String::new(), None, None);
     let (mut tin, mut tout, mut cached) = (0u64, 0u64, 0u64);
     let (mut cmds, mut fails, mut denied, mut confirms) = (0u32, 0u32, 0u32, 0u32);
+    let mut why: Vec<String> = Vec::new();
     let (mut slowest, mut slowest_ms) = (String::new(), 0u64);
     for v in &lines {
         if let Some(n) = v["note"].as_str() {
@@ -67,6 +68,9 @@ pub fn condense(name: &str, body: &str) -> Option<Value> {
             }
             if !r.starts_with("ok") {
                 fails += 1;
+                if why.len() < 3 {
+                    why.push(crate::runlog::why(r));
+                }
             }
             let ms = v["ms"].as_u64().unwrap_or(0);
             if ms > slowest_ms {
@@ -81,7 +85,7 @@ pub fn condense(name: &str, body: &str) -> Option<Value> {
         "when": when,
         // The task's first three words only (its kind), never the whole message.
         "task": task.split_whitespace().take(3).collect::<Vec<_>>().join(" "),
-        "done": done, "turns": turns, "commands": cmds, "failed": fails, "denied": denied, "confirmed": confirms,
+        "done": done, "turns": turns, "commands": cmds, "failed": fails, "why": why, "denied": denied, "confirmed": confirms,
         "tokens_in": tin, "tokens_out": tout, "cached": cached, "slowest": slowest, "slowest_ms": slowest_ms,
     }))
 }
@@ -213,7 +217,7 @@ mod tests {
             [
                 r#"{"t":"2026-12-16T10:10:10+05:30","note":"task \"open notepad and type my secret plan for tomorrow\" mode background planner x"}"#,
                 r#"{"t":"2026-12-16T10:10:11+05:30","line":"open \"Notepad\"","verdict":"allow","result":"ok open","ms":900}"#,
-                r#"{"t":"2026-12-16T10:10:12+05:30","line":"type #3 \"secret plan\"","verdict":"allow","result":"failed: gone","ms":40}"#,
+                r#"{"t":"2026-12-16T10:10:12+05:30","line":"type #3 \"secret plan\"","verdict":"allow","result":"fail type #3 \"secret plan\": gone","ms":40}"#,
                 r#"{"t":"2026-12-16T10:10:13+05:30","usage":{"in":1200,"out":40,"cached":800}}"#,
                 r#"{"t":"2026-12-16T10:10:14+05:30","note":"end done=true turns=2 in=1200 out=40 cached=800"}"#,
             ]
@@ -237,6 +241,7 @@ mod tests {
         assert_eq!(v["done"], true);
         assert_eq!(v["turns"], 2);
         assert_eq!(v["failed"], 1);
+        assert_eq!(v["why"][0], "fail type: gone");
         assert_eq!(v["slowest"], "open");
         assert!(!ins.contains("secret"), "typed text is not kept: {ins}");
         let _ = std::fs::remove_dir_all(&dir);

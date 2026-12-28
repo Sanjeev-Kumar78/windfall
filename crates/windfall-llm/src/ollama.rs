@@ -7,6 +7,7 @@ use anyhow::Result;
 use serde_json::{json, Value};
 use windfall_core::prompt::{Role, TurnRequest};
 
+#[derive(Clone)]
 pub struct Ollama {
     base: String,
     model: String,
@@ -66,6 +67,10 @@ pub fn pick_model(names: &[String]) -> Option<String> {
 }
 
 impl Planner for Ollama {
+    fn duplicate(&self) -> Option<Box<dyn Planner>> {
+        Some(Box::new(self.clone()))
+    }
+
     fn name(&self) -> String {
         format!("ollama:{}", self.model)
     }

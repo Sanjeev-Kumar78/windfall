@@ -6,6 +6,7 @@ use anyhow::{bail, Result};
 use serde_json::{json, Value};
 use windfall_core::prompt::{Role, TurnRequest};
 
+#[derive(Clone)]
 pub struct Gemini {
     base: String,
     key: String,
@@ -51,6 +52,7 @@ impl Gemini {
         let effort = match req.effort.as_str() {
             "high" | "xhigh" | "max" => "high",
             "medium" => "medium",
+            "minimal" if !m.starts_with("gemini-2.5") => "minimal",
             _ => "low",
         };
         let mut added_thinking = false;
@@ -75,6 +77,10 @@ impl Gemini {
 }
 
 impl Planner for Gemini {
+    fn duplicate(&self) -> Option<Box<dyn Planner>> {
+        Some(Box::new(self.clone()))
+    }
+
     fn name(&self) -> String {
         format!("gemini:{}", self.model)
     }

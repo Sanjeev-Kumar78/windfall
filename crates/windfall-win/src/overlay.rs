@@ -62,6 +62,8 @@ struct Item {
 
 static ITEMS: Mutex<Vec<Item>> = Mutex::new(Vec::new());
 static STATUS: Mutex<Option<String>> = Mutex::new(None);
+/// The display being worked on: the status line shows there.
+static DISPLAY: Mutex<Option<Rect>> = Mutex::new(None);
 static HWND_VAL: AtomicIsize = AtomicIsize::new(0);
 static STARTED: OnceLock<()> = OnceLock::new();
 
@@ -93,11 +95,33 @@ pub fn clear() {
     refresh();
 }
 
+/// Tell the overlay which display (in screen pixels) Windfall is working on.
+pub fn set_display(rect: Rect) {
+    let mut d = DISPLAY.lock();
+    if *d != Some(rect) {
+        *d = Some(rect);
+        drop(d);
+        refresh();
+    }
+}
+
+/// Keep a `w`×`h` label inside the display its drawing is on: displays can sit
+/// at any offset, so the edge of the whole desktop is not the edge of a display.
+fn place(x: i32, y: i32, w: i32, h: i32, display: &Rect) -> (i32, i32) {
+    let fit = |v: i32, lo: i32, hi: i32| v.min(hi).max(lo);
+    (fit(x, display.x + 8, display.right() - w - 8), fit(y, display.y + 5, display.bottom() - h - 5))
+}
+
 /// The status pill ("Thinking…", "Clicking Save", None to hide).
 pub fn status(text: Option<&str>) {
     start();
-    *STATUS.lock() = text.map(str::to_string);
-    refresh();
+    let new = text.map(str::to_string);
+    let mut s = STATUS.lock();
+    if *s != new {
+        *s = new;
+        drop(s);
+        refresh();
+    }
 }
 
 pub fn hwnd() -> Option<isize> {
@@ -135,11 +159,13 @@ fn run() {
             return;
         };
         let _ = SetLayeredWindowAttributes(hwnd, KEY, 0, LWA_COLORKEY);
-        if SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE).is_err() {
+        let visible = std::env::var("WINDFALL_VISIBLE_IN_CAPTURE").as_deref() == Ok("1");
+        if !visible && SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE).is_err() {
             tracing::warn!("overlay WDA_EXCLUDEFROMCAPTURE failed; Windfall markers may appear in screenshots");
         }
         HWND_VAL.store(hwnd.0 as isize, Ordering::SeqCst);
-        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        // Shown by the first shape or status (which may have come already).
+        let _ = PostMessageW(Some(hwnd), WM_REFRESH, WPARAM(0), LPARAM(0));
         SetTimer(Some(hwnd), 1, 250, None);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
@@ -152,19 +178,26 @@ fn run() {
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         WM_TIMER | WM_REFRESH => {
-            // Expire old shapes; skip repainting & z-order thrash when idle.
+            // Repaint only when something changed: this window covers every
+            // display, so painting it on each tick costs real time.
             let now = Instant::now();
-            let (before_len, after_len) = {
+            let (expired, empty) = {
                 let mut items = ITEMS.lock();
                 let b = items.len();
                 items.retain(|i| i.until.map(|u| u > now).unwrap_or(true));
-                (b, items.len())
+                (b != items.len(), items.is_empty())
             };
-            let has_status = STATUS.lock().is_some();
-            if msg == WM_REFRESH || before_len != after_len || after_len > 0 || has_status {
+            let idle = empty && STATUS.lock().is_none();
+            if idle {
+                if IsWindowVisible(hwnd).as_bool() {
+                    let _ = ShowWindow(hwnd, SW_HIDE);
+                }
+            } else {
                 let v = virtual_screen();
-                let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), v.x, v.y, v.w, v.h, SWP_NOACTIVATE);
-                let _ = InvalidateRect(Some(hwnd), None, true);
+                let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), v.x, v.y, v.w, v.h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                if msg == WM_REFRESH || expired {
+                    let _ = InvalidateRect(Some(hwnd), None, true);
+                }
             }
             LRESULT(0)
         }
@@ -181,11 +214,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     }
 }
 
-unsafe fn text(hdc: HDC, x: i32, y: i32, s: &str, color: COLORREF) {
+/// Draw `s` near (x, y) in window pixels, inside `display` (screen pixels).
+unsafe fn text(hdc: HDC, v: &Rect, display: &Rect, x: i32, y: i32, s: &str, color: COLORREF) {
     if s.is_empty() {
         return;
     }
     let w: Vec<u16> = s.encode_utf16().collect();
+    let mut m = RECT { left: 0, top: 0, right: 600, bottom: 200 };
+    DrawTextW(hdc, &mut w.clone(), &mut m, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+    let (x, y) = place(x + v.x, y + v.y, m.right, m.bottom, display);
+    let (x, y) = (x - v.x, y - v.y);
     let mut r = RECT { left: x, top: y, right: x + 2000, bottom: y + 200 };
     let mut size = RECT { left: x, top: y, right: x + 600, bottom: y + 200 };
     let mut wc = w.clone();
@@ -214,9 +252,12 @@ unsafe fn paint(hdc: HDC, hwnd: HWND) {
     let old_font = SelectObject(hdc, font.into());
     let old_brush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
     let items: Vec<Shape> = ITEMS.lock().iter().map(|i| i.shape.clone()).collect();
+    let all = crate::capture::monitors();
+    let on = |x: i32, y: i32| all.iter().find(|m| m.rect.contains(x, y)).unwrap_or(&all[0]).rect;
     for s in items {
         match s {
             Shape::Marker { x, y, label, warn } => {
+                let d = on(x, y);
                 let (x, y) = (x - v.x, y - v.y);
                 let color = if warn { WARN } else { ACCENT };
                 let pen = CreatePen(PS_SOLID, 4, color);
@@ -225,7 +266,7 @@ unsafe fn paint(hdc: HDC, hwnd: HWND) {
                 let _ = Ellipse(hdc, x - 4, y - 4, x + 4, y + 4);
                 SelectObject(hdc, op);
                 let _ = DeleteObject(pen.into());
-                text(hdc, x + 24, y - 12, &label, COLORREF(0x00FFFFFF));
+                text(hdc, &v, &d, x + 24, y - 12, &label, COLORREF(0x00FFFFFF));
             }
             Shape::Box { rect, label } => {
                 let pen = CreatePen(PS_SOLID, 3, ACCENT);
@@ -234,7 +275,7 @@ unsafe fn paint(hdc: HDC, hwnd: HWND) {
                 let _ = Rectangle(hdc, x, y, x + rect.w, y + rect.h);
                 SelectObject(hdc, op);
                 let _ = DeleteObject(pen.into());
-                text(hdc, x, (y - 30).max(0), &label, COLORREF(0x00FFFFFF));
+                text(hdc, &v, &on(rect.x, rect.y), x, y - 30, &label, COLORREF(0x00FFFFFF));
             }
             Shape::Arrow { x1, y1, x2, y2, label } => {
                 let pen = CreatePen(PS_SOLID, 4, ACCENT);
@@ -252,7 +293,7 @@ unsafe fn paint(hdc: HDC, hwnd: HWND) {
                 }
                 SelectObject(hdc, op);
                 let _ = DeleteObject(pen.into());
-                text(hdc, ax + 8, ay + 8, &label, COLORREF(0x00FFFFFF));
+                text(hdc, &v, &on(x1, y1), ax + 8, ay + 8, &label, COLORREF(0x00FFFFFF));
             }
             Shape::Ellipse { rect, label } => {
                 let pen = CreatePen(PS_SOLID, 4, ACCENT);
@@ -261,7 +302,7 @@ unsafe fn paint(hdc: HDC, hwnd: HWND) {
                 let _ = Ellipse(hdc, x, y, x + rect.w, y + rect.h);
                 SelectObject(hdc, op);
                 let _ = DeleteObject(pen.into());
-                text(hdc, x + rect.w / 2 - 20, (y - 30).max(0), &label, COLORREF(0x00FFFFFF));
+                text(hdc, &v, &on(rect.center().0, rect.center().1), x + rect.w / 2 - 20, y - 30, &label, COLORREF(0x00FFFFFF));
             }
             Shape::Path { points, label } => {
                 if points.len() < 2 {
@@ -278,21 +319,21 @@ unsafe fn paint(hdc: HDC, hwnd: HWND) {
                 SelectObject(hdc, op);
                 let _ = DeleteObject(pen.into());
                 let (lx, ly) = (points[0].0 - v.x, points[0].1 - v.y);
-                text(hdc, lx + 8, (ly - 30).max(0), &label, COLORREF(0x00FFFFFF));
+                text(hdc, &v, &on(points[0].0, points[0].1), lx + 8, ly - 30, &label, COLORREF(0x00FFFFFF));
             }
         }
     }
     if let Some(s) = STATUS.lock().clone() {
-        // Bottom centre of the primary monitor, measured with DT_CALCRECT.
-        let m = crate::capture::monitors()[0].rect;
-        let msg = format!("Windfall · {s}   (Esc Esc to stop)");
+        // Bottom centre of the display being worked on (if it is still there).
+        let m = DISPLAY.lock().filter(|d| all.iter().any(|m| m.rect == *d)).unwrap_or(all[0].rect);
+        let msg = if s.ends_with('…') || s.contains("Esc") { format!("Windfall · {s}") } else { format!("Windfall · {s}   (Esc Esc to stop)") };
         let mut wmsg: Vec<u16> = msg.encode_utf16().collect();
         let mut box_r = RECT { left: 0, top: 0, right: m.w.max(200), bottom: 200 };
         DrawTextW(hdc, &mut wmsg, &mut box_r, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
         let tw = box_r.right - box_r.left;
         let x = (m.x - v.x + (m.w - tw) / 2).max(m.x - v.x + 8);
         let y = m.y - v.y + m.h - 90;
-        text(hdc, x, y, &msg, COLORREF(0x0080E0FF));
+        text(hdc, &v, &m, x, y, &msg, COLORREF(0x0080E0FF));
     }
     SelectObject(hdc, old_brush);
     SelectObject(hdc, old_font);
@@ -301,7 +342,18 @@ unsafe fn paint(hdc: HDC, hwnd: HWND) {
 
 #[cfg(test)]
 mod tests {
-    use super::smooth;
+    use super::{place, smooth};
+    use windfall_core::Rect;
+
+    #[test]
+    fn labels_stay_on_their_own_display() {
+        // Two displays: the second one left of and above the first.
+        let (one, two) = (Rect::new(0, 0, 1920, 1200), Rect::new(-3840, -951, 3840, 2160));
+        assert_eq!(place(100, -25, 200, 24, &one), (100, 5), "not above display 1");
+        assert_eq!(place(-50, 300, 200, 24, &two), (-208, 300), "not across into display 1");
+        assert_eq!(place(-3000, 100, 200, 24, &two), (-3000, 100));
+        assert_eq!(place(1900, 1195, 200, 24, &one), (1712, 1171));
+    }
 
     #[test]
     fn smooth_passes_through_every_point() {

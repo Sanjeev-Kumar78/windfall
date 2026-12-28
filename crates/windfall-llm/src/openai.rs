@@ -6,6 +6,7 @@ use anyhow::{bail, Result};
 use serde_json::{json, Value};
 use windfall_core::prompt::{Role, TurnRequest};
 
+#[derive(Clone)]
 pub struct OpenAi {
     base: String,
     key: String,
@@ -62,6 +63,10 @@ impl OpenAi {
 }
 
 impl Planner for OpenAi {
+    fn duplicate(&self) -> Option<Box<dyn Planner>> {
+        Some(Box::new(self.clone()))
+    }
+
     fn name(&self) -> String {
         format!("openai:{}", self.model)
     }

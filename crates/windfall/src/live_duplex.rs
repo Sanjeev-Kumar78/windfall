@@ -44,7 +44,7 @@ pub fn tools() -> Value {
         f("windfall_run_task", "Do a goal on the user's PC (anything with more than one step). Starts at once; then ask windfall_task_status for the result.", one("task", "The whole goal in full, with app, names and exact text")),
         f("windfall_task_status", "Progress or final result of the goal started with windfall_run_task.", none.clone()),
         f("windfall_observe", "See the screen and its numbered controls before a quick action.", none.clone()),
-        f("windfall_act", "Do one quick action: command lines like `press #12`, `scroll 600 400 down 3`, `window minimize`, `switch \"Chrome\"`, `open \"Downloads\"`.", one("lines", "Command lines, one per line")),
+        f("windfall_act", "Do one quick action, in plain words without observing first (`scroll down`, `minimize`, `next tab`, `volume up`, `open Spotify`, `show all open apps`, `next desktop`), or command lines like `press #12`, `scroll 600 400 down 3`, `window minimize`, `switch \"Chrome\"`, `open \"Downloads\"`.", one("lines", "Command lines, one per line")),
         f("windfall_open", "Open an app, folder, file or website.", one("name", "What to open")),
         f("windfall_stop", "Stop whatever Windfall is doing.", none),
     ])
@@ -224,7 +224,7 @@ pub fn run_inner(cfg: Config, opts: LiveOpts, events: Sender<LiveEvent>, stop: A
     let _stop_guard = LiveStopGuard { cancel_slot: cancel_slot.clone(), stop_hooks: opts.url.is_none() };
     let mut task_running: Option<String> = None;
     let mut task_result: Option<(String, bool)> = None;
-    let mut screen = Screen { last_hash: None, last_sent: Instant::now() - Duration::from_secs(5) };
+    let mut screen = Screen { edge: cfg.vision.max_long_edge, last_hash: None, last_sent: Instant::now() - Duration::from_secs(5) };
     if opts.screen && opts.url.is_none() {
         windfall_win::overlay::start();
     }
@@ -241,6 +241,16 @@ pub fn run_inner(cfg: Config, opts: LiveOpts, events: Sender<LiveEvent>, stop: A
     }
 
     let mut interaction: Option<String> = None;
+    let mut watch = Watch::default();
+    let mut own = 0u32;
+    let banner = || {
+        if opts.screen && opts.mode.acts() {
+            windfall_win::overlay::status(Some("Gemini Live Duplex is listening and watching · Esc twice ends"));
+        }
+    };
+    if let Some(t) = &opts.say {
+        watch.you(t);
+    }
     let mut failures = 0u32;
     let mut transcripts: std::collections::HashMap<String, String> = Default::default();
 
@@ -299,9 +309,7 @@ pub fn run_inner(cfg: Config, opts: LiveOpts, events: Sender<LiveEvent>, stop: A
             opts.mode,
             if opts.headphones { "talk over it any time" } else { "mic pauses while Gemini speaks (use headphones to talk over it)" }
         )));
-        if opts.screen && opts.mode.acts() {
-            windfall_win::overlay::status(Some("Gemini Live Duplex is listening and watching · Esc twice ends"));
-        }
+        banner();
 
         let mut last_audio = Instant::now();
         let mut reconnect = false;
@@ -358,10 +366,19 @@ pub fn run_inner(cfg: Config, opts: LiveOpts, events: Sender<LiveEvent>, stop: A
             }
             while let Ok(d) = done_rx.try_recv() {
                 ev(LiveEvent::Tool { name: d.name.clone(), result: short(&d.text, 160), error: d.error });
+                banner();
+                let ours = d.id.starts_with(OWN_CALL);
+                if ours && d.error {
+                    // Duplex takes no text, so Windows' own voice tells the user.
+                    windfall_win::speech::say("Windfall could not do that. The panel shows why.");
+                }
                 if d.name == "windfall_run_task" {
                     // Already answered "started"; the result waits for windfall_task_status.
                     task_running = None;
                     task_result = Some((d.text, d.error));
+                    continue;
+                }
+                if ours {
                     continue;
                 }
                 if let Some(jpeg) = d.image.filter(|_| opts.screen) {
@@ -369,6 +386,24 @@ pub fn run_inner(cfg: Config, opts: LiveOpts, events: Sender<LiveEvent>, stop: A
                     screen.last_sent = Instant::now();
                 }
                 send(&mut ws, &result_event(&d.id, &d.name, &d.text, d.error))?;
+            }
+            // 3b. Duplex often talks about an action without calling a tool: do it.
+            if opts.mode.acts() && task_running.is_none() && say_pcm.is_empty() {
+                if let Some(m) = watch.poll(false) {
+                    own += 1;
+                    let (name, args) = m.call();
+                    ev(LiveEvent::Status(format!("Gemini called no tool; Windfall is doing it: {}", short(m.text(), 80))));
+                    let id = format!("{OWN_CALL}{own}");
+                    if name == "windfall_run_task" {
+                        task_running = Some(id.clone());
+                        task_result = None;
+                        progress.lock().clear();
+                        if let Some(f) = &task_cancel {
+                            f.store(false, Ordering::SeqCst);
+                        }
+                    }
+                    let _ = call_tx.send(Call { id, name: name.into(), args });
+                }
             }
             // 4. Server events.
             let mut got = false;
@@ -425,6 +460,12 @@ pub fn run_inner(cfg: Config, opts: LiveOpts, events: Sender<LiveEvent>, stop: A
                             "output.transcript.delta" if m["transcription_type"] != "interim" => {
                                 if let Some(t) = m["text"].as_str().filter(|t| !t.trim().is_empty()) {
                                     let source = transcripts.get(m["transcript_id"].as_str().unwrap_or("")).map(String::as_str).unwrap_or("model");
+                                    // A typed test request was already noted in full.
+                                    if source != "user" {
+                                        watch.said(t);
+                                    } else if opts.say.is_none() {
+                                        watch.you(t);
+                                    }
                                     ev(if source == "user" { LiveEvent::You(t.to_string()) } else { LiveEvent::Gemini(t.to_string()) });
                                 }
                             }
@@ -435,7 +476,13 @@ pub fn run_inner(cfg: Config, opts: LiveOpts, events: Sender<LiveEvent>, stop: A
                                 let id = m["call_id"].as_str().unwrap_or("").to_string();
                                 let name = m["name"].as_str().unwrap_or("").to_string();
                                 let args = arguments(&m);
+                                if name != "windfall_task_status" {
+                                    watch.called();
+                                }
                                 match name.as_str() {
+                                    _ if watch.is_repeat(&name, &args) => {
+                                        send(&mut ws, &result_event(&id, &name, "Windfall already did this a moment ago; do not run it again.", false))?;
+                                    }
                                     "windfall_stop" => {
                                         windfall_win::hooks::request_stop();
                                         if let Some(f) = &task_cancel {

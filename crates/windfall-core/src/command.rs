@@ -125,10 +125,14 @@ pub enum Command {
     Wait { ms: u32 },
     Open { name: String },
     Reveal { path: String },
+    /// Give a file to the app's open file picker (an upload or attachment).
+    Attach { path: String },
     /// minimize | maximize | restore | close the target app's window.
     Window { action: String },
     /// Bring another window to the front (by app or title); empty = the next window.
     Switch { name: String },
+    /// The PC's sound: up | down | mute | unmute | 0-100.
+    Volume { action: String },
     Monitor { index: u32 },
     Inspect { x: i32, y: i32, w: i32, h: i32 },
     Say { text: String },
@@ -164,8 +168,10 @@ impl Command {
                 | Command::Release { .. }
                 | Command::Open { .. }
                 | Command::Reveal { .. }
+                | Command::Attach { .. }
                 | Command::Window { .. }
                 | Command::Switch { .. }
+                | Command::Volume { .. }
         )
     }
 
@@ -199,8 +205,10 @@ impl Command {
             Command::Wait { .. } => "wait",
             Command::Open { .. } => "open",
             Command::Reveal { .. } => "reveal",
+            Command::Attach { .. } => "attach",
             Command::Window { .. } => "window",
             Command::Switch { .. } => "switch",
+            Command::Volume { .. } => "volume",
             Command::Monitor { .. } => "monitor",
             Command::Inspect { .. } => "inspect",
             Command::Say { .. } => "say",
@@ -267,12 +275,14 @@ impl fmt::Display for Command {
             Command::Wait { ms } => write!(f, "wait {ms}"),
             Command::Open { name } => write!(f, "open {}", quote(name)),
             Command::Reveal { path } => write!(f, "reveal {}", quote(path)),
+            Command::Attach { path } => write!(f, "attach {}", quote(path)),
             Command::Window { action } => match action.split_once(':') {
                 Some((k, v)) => write!(f, "window {k} {v}"),
                 None => write!(f, "window {action}"),
             },
             Command::Switch { name } if name.is_empty() => write!(f, "switch"),
             Command::Switch { name } => write!(f, "switch {}", quote(name)),
+            Command::Volume { action } => write!(f, "volume {action}"),
             Command::Monitor { index } => write!(f, "monitor {index}"),
             Command::Inspect { x, y, w, h } => write!(f, "inspect {x} {y} {w} {h}"),
             Command::Say { text } => write!(f, "say {}", quote(text)),
@@ -553,7 +563,21 @@ pub fn parse_line(raw: &str) -> Option<Command> {
 }
 
 fn parse_inner(line: &str) -> Result<Command, String> {
-    let toks = tokenize(line)?;
+    let mut toks = tokenize(line)?;
+    // Models also write points as "210,323": two numbers in one word.
+    let mut i = 1;
+    while i < toks.len() {
+        let pair = match &toks[i] {
+            Tok::Word(w) => w.trim_matches(['(', ')']).split_once(',').and_then(|(a, b)| {
+                (a.parse::<f64>().is_ok() && b.parse::<f64>().is_ok()).then(|| (a.to_string(), b.to_string()))
+            }),
+            _ => None,
+        };
+        if let Some((a, b)) = pair {
+            toks.splice(i..=i, [Tok::Word(a), Tok::Word(b)]);
+        }
+        i += 1;
+    }
     let verb = match toks.first() {
         Some(Tok::Word(w)) => w.to_ascii_lowercase().trim_end_matches(':').to_string(),
         _ => return Err("no command word".into()),
@@ -660,6 +684,7 @@ fn parse_inner(line: &str) -> Result<Command, String> {
             Command::Wait { ms: ms.clamp(0, 10_000) as u32 }
         }
         "open" | "launch" | "start" | "run" => Command::Open { name: path_text(line)? },
+        "attach" | "upload" => Command::Attach { path: path_text(line)? },
         "reveal" | "show_file" => Command::Reveal { path: path_text(line)? },
         "window" => {
             let a = string(t(1)).map_err(|_| "window needs minimize, maximize, restore, close, monitor N or snap left|right|top|bottom|center".to_string())?.to_ascii_lowercase();
@@ -691,6 +716,14 @@ fn parse_inner(line: &str) -> Result<Command, String> {
             let n = n.trim();
             let n = n.strip_prefix("to ").map(|r| r.trim().trim_matches('"')).unwrap_or(n);
             Command::Switch { name: n.to_string() }
+        }
+        "volume" => {
+            let a = string(t(1)).map_err(|_| "volume needs up, down, mute, unmute or 0-100".to_string())?.to_ascii_lowercase();
+            let a = a.trim_end_matches('%').to_string();
+            if !matches!(a.as_str(), "up" | "down" | "mute" | "unmute") && !a.parse::<u8>().is_ok_and(|n| n <= 100) {
+                return Err("volume needs up, down, mute, unmute or 0-100".into());
+            }
+            Command::Volume { action: a }
         }
         "minimize" | "minimise" => Command::Window { action: "minimize".into() },
         "maximize" | "maximise" => Command::Window { action: "maximize".into() },
@@ -892,6 +925,10 @@ mod tests {
         assert_eq!(p("window monitor 2").to_string(), "window monitor 2");
         assert_eq!(p("window snap left").to_string(), "window snap left");
         assert_eq!(p("open \"C:\\Windows\\System32\""), Command::Open { name: "C:\\Windows\\System32".into() });
+        assert_eq!(p("attach \"C:\\temp\\new.png\""), Command::Attach { path: "C:\\temp\\new.png".into() });
+        assert_eq!(p("attach \"latest screenshot\"").to_string(), "attach \"latest screenshot\"");
+        assert_eq!(p("point 210,323 \"Mesh\""), p("point 210 323 \"Mesh\""));
+        assert_eq!(p("type 1,5"), Command::Type { target: None, text: "1,5".into() });
         assert_eq!(p("reveal \"C:\\temp\\new.txt\""), Command::Reveal { path: "C:\\temp\\new.txt".into() });
         assert_eq!(p("open \"C:\\\\Users\\\\me\""), Command::Open { name: "C:\\Users\\me".into() });
         assert_eq!(p("open Notepad"), Command::Open { name: "Notepad".into() });
@@ -901,6 +938,8 @@ mod tests {
         assert_eq!(p("switch \"Chrome\""), Command::Switch { name: "Chrome".into() });
         assert_eq!(p("switch to \"Google Colab\""), Command::Switch { name: "Google Colab".into() });
         assert_eq!(p("switch"), Command::Switch { name: String::new() });
+        assert_eq!(p("volume 40%"), Command::Volume { action: "40".into() });
+        assert!(matches!(p("volume 400"), Command::Unknown { .. }));
         assert_eq!(p(&Command::Switch { name: "Word".into() }.to_string()), Command::Switch { name: "Word".into() });
         assert!(matches!(p("window explode"), Command::Unknown { .. }));
         assert_eq!(p("point #2 \"here\""), Command::Point { at: Target::Element(2), label: "here".into() });

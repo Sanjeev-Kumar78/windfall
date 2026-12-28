@@ -31,6 +31,7 @@ enum Req {
     Of { hwnd: isize, reply: Sender<Option<Element>> },
     PressAt { x: i32, y: i32, child: isize, pid: u32, reply: Sender<Result<String>> },
     Focused { reply: Sender<Option<Element>> },
+    Shortcuts { hwnd: isize, reply: Sender<Result<Vec<(String, String)>>> },
     Accel { hwnd: isize, combo: String, reply: Sender<Result<Option<String>>> },
     Scroll { x: i32, y: i32, dir: u8, notches: u8, pid: u32, reply: Sender<Result<String>> },
 }
@@ -125,6 +126,7 @@ fn run(rx: Receiver<Req>) {
                     Req::Act { reply, .. } => drop(reply.send(Err(anyhow!("UI Automation unavailable")))),
                     Req::At { reply, .. } | Req::HitRisky { reply, .. } | Req::Of { reply, .. } | Req::Focused { reply } => drop(reply.send(None)),
                     Req::Accel { reply, .. } => drop(reply.send(Ok(None))),
+                    Req::Shortcuts { reply, .. } => drop(reply.send(Ok(Vec::new()))),
                     Req::Scroll { reply, .. } | Req::PressAt { reply, .. } => drop(reply.send(Err(anyhow!("UI Automation unavailable")))),
                 }
             }
@@ -163,6 +165,10 @@ fn run(rx: Receiver<Req>) {
             }
             Req::Scroll { x, y, dir, notches, pid, reply } => {
                 let r = unsafe { scroll_impl(&state, x, y, dir, notches, pid) };
+                let _ = reply.send(r);
+            }
+            Req::Shortcuts { hwnd, reply } => {
+                let r = unsafe { shortcuts_impl(&state, HWND(hwnd as *mut _)) };
                 let _ = reply.send(r);
             }
             Req::Accel { hwnd, combo, reply } => {
@@ -479,7 +485,7 @@ unsafe fn press_at_impl(st: &State, x: i32, y: i32, child: HWND, pid: u32) -> Re
         }
         let name = el.CurrentName().map(|b| b.to_string()).unwrap_or_default();
         if let Ok(p) = el.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) {
-            p.Invoke()?;
+            invoke(&p)?;
             return Ok(format!("pressed \"{name}\""));
         }
         if let Ok(p) = el.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId) {
@@ -544,6 +550,50 @@ unsafe fn scroll_impl(st: &State, x: i32, y: i32, dir: u8, notches: u8, pid: u32
         bail!("the scroll position did not change");
     }
     Ok(format!("scrolled from {before:.1}% to {after:.1}%"))
+}
+
+/// Invoke, treating "an event was unable to invoke any of the subscribers" as
+/// done: Chromium returns it when the press itself removed the control (a link
+/// that left the page). Pressing again would press something else.
+unsafe fn invoke(p: &IUIAutomationInvokePattern) -> Result<String> {
+    const EVENT_E_ALL_SUBSCRIBERS_FAILED: u32 = 0x8004_0201;
+    match p.Invoke() {
+        Ok(()) => Ok("invoked".into()),
+        Err(e) if e.code().0 as u32 == EVENT_E_ALL_SUBSCRIBERS_FAILED => Ok("invoked; the page changed while pressing, so look before the next step".into()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Every shortcut the window's controls advertise, as (name, "ctrl+s").
+pub fn shortcuts(hwnd: isize) -> Result<Vec<(String, String)>> {
+    call(|reply| Req::Shortcuts { hwnd, reply }, Duration::from_secs(6))?
+}
+
+unsafe fn shortcuts_impl(st: &State, hwnd: HWND) -> Result<Vec<(String, String)>> {
+    if winlist::is_hung(hwnd) {
+        bail!("the window is not responding");
+    }
+    let root = st.uia.ElementFromHandle(hwnd).context("ElementFromHandle")?;
+    let empty = st.uia.CreatePropertyCondition(UIA_AcceleratorKeyPropertyId, &VARIANT::from(BSTR::new()))?;
+    let cond = st.uia.CreateNotCondition(&empty)?;
+    let cache = st.uia.CreateCacheRequest()?;
+    for p in [UIA_NamePropertyId, UIA_AcceleratorKeyPropertyId] {
+        cache.AddProperty(p)?;
+    }
+    let found = root.FindAllBuildCache(TreeScope_Descendants, &cond, &cache)?;
+    let mut out: Vec<(String, String)> = Vec::new();
+    for i in 0..found.Length()?.min(300) {
+        let Ok(e) = found.GetElement(i) else { continue };
+        let name = e.CachedName().map(|b| b.to_string()).unwrap_or_default();
+        let accel = e.CachedAcceleratorKey().map(|b| b.to_string()).unwrap_or_default();
+        let combo = accel.split([',', ';']).find_map(crate::shortcut::canon_text);
+        if let Some(c) = combo.filter(|_| !name.trim().is_empty()) {
+            if !out.iter().any(|(_, k)| *k == c) {
+                out.push((name, c));
+            }
+        }
+    }
+    Ok(out)
 }
 
 unsafe fn accel_impl(st: &State, hwnd: HWND, combo: &str) -> Result<Option<String>> {
@@ -628,8 +678,7 @@ unsafe fn act_impl(st: &State, id: u32, action: Action, text: &str) -> Result<St
         }
         Action::Press => {
             if let Ok(p) = e.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) {
-                p.Invoke()?;
-                return Ok("invoked".into());
+                return invoke(&p);
             }
             if let Ok(p) = e.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId) {
                 p.Toggle()?;

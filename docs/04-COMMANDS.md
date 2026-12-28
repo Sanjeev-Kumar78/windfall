@@ -23,13 +23,15 @@ point #N "label"                       (guide) point at element N
 
 open "Name"                            open an app, folder, file or URL ("Notepad", "Downloads", "https://…")
 reveal "C:\path\file"                  show a file selected in File Explorer
+attach "C:\path\file"                  give a file to the picker an upload button opened (always asks you)
+attach "latest screenshot"             newest picture in Pictures\Screenshots; also "latest download"
 window minimize|maximize|restore|close   minimize, maximize, restore or close the app in front, in every mode (also bare `minimize`, `maximize`, `restore`)
 switch "App or title"                    bring another open window forward and act in it (`switch` alone: the next window); never Alt+Tab
 
 ### Batching (MCP and Live)
 
 One `windfall_act` call can carry many lines. To keep a batch correct after a step opens a menu or dialog, name controls instead of numbering them: `press [btn "Save"]`, `type [edit "File name"] "report"`, `press [* "Rename"]` (`*` = any role). Each name is looked up in a fresh UI Automation read when its line runs (about 0.2 s, no screenshot), waiting up to 3 s for it to appear. Add `expect` lines to check results locally, without a screenshot or a model: `expect title "Lab 1"` (front window title contains), `expect app "chrome"`, `expect [btn "Finish"]` (control present), `expect gone [dlg "Save as"]` (absent), `expect value [edit "Name"] "report"`; each waits up to 3 s. The first failed line stops the batch, and the same call four times in a row is refused (the client is looping). `windfall_act` with `observe: true` returns a fresh screenshot and controls with the results; `windfall_observe` with `screenshot: false` returns controls only. Batches and tasks from different clients (panel, Live, Claude, Codex, Antigravity) hold one desktop lock, so they wait for each other instead of interleaving clicks; reading the screen never waits.
-monitor N                              look at display N next turn
+monitor N                              look at display N next turn; in a batch, X Y in later lines are on display N
 inspect X Y W H                        zoom into a region; you see it at full resolution next turn
 
 say "text"                             short message to the user (spoken if voice replies are on)
@@ -73,7 +75,7 @@ the shortcut to what it means, in this order, and says which route it took:
 
 If the shortcut resolves to a risky command (Delete, Send, Pay...), it is
 refused with its name; use `press #N` on that control so you can confirm it.
-`win+` shortcuts belong to the Windows shell and need Drive mode.
+`win+` shortcuts belong to the Windows shell and need Drive mode, except these, which work in every acting mode: `win`, `win+d`, `win+tab`, `win+shift+s`, `win+ctrl+d`, `win+ctrl+left`, `win+ctrl+right`, `win+ctrl+f4`.
 
 ## Parser rules
 
@@ -100,18 +102,30 @@ screen unchanged
 
 ## Instant commands (no model)
 
-The request goes straight to commands when it matches one of these, so no
-tokens are spent and it runs in about a millisecond:
+Everyday requests are built in: no model, no tokens and no screenshot. Polite
+wording is ignored ("can you ... please", "hey Windfall", "for me"), and so are
+"this", "the" and "my". They work the same in the panel, in Live and as
+`windfall_act` lines. The safety gate still checks each one. Measured on this
+PC: switch 9-16 ms, maximize 7 ms, volume 4 ms. Pressing a button by name
+(192 ms) and scrolling (68 ms) take longer; so does an app that is starting.
 
 | Say / type | Runs |
 |---|---|
-| `scroll up|down [N]`, `page up|down` | scroll at the screen centre |
+| `scroll up|down [N | a lot | a bit]`, `page up|down` | scroll in the middle of the target window |
 | `next tab` / `previous tab` / `new tab` / `close tab` | `ctrl+tab` / `ctrl+shift+tab` / `ctrl+t` / `ctrl+w` |
+| `show me all opened apps` / `show all windows` / `task view` | `win+tab` (Task View) |
+| `new desktop` / `next desktop` / `previous desktop` / `close this desktop` | `win+ctrl+d` / `win+ctrl+right` / `win+ctrl+left` / `win+ctrl+f4` |
 | `zoom in` / `zoom out` / `reset zoom` | `ctrl+=` / `ctrl+-` / `ctrl+0` |
 | `copy` / `paste` / `undo` / `redo` / `select all` / `save` | the matching ctrl shortcut |
 | `press <keys>` / `type <text>` | literal |
+| `click <name>` | presses the only control with exactly that name; otherwise the model decides |
 | `open <name>` / `show <folder>` | `open "<name>"` |
-| `minimize` / `maximize` / `snap left` / `snap right` | `win+down` / `win+up` / `win+left` / `win+right` |
-| `switch window` | `alt+tab` |
-| `lock screen`? | not instant: it goes to the model, then the gate |
+| `minimize` / `maximize` / `close window` / `snap left` / `snap right` | `window ...` |
+| `minimize <app>` / `maximize <app>` / `close <app> window` | `switch "<app>"`, then `window ...` |
+| `volume up|down`, `volume 40`, `mute`, `unmute` | `volume ...` (Windows sound, no keys) |
+| `play music` / `pause video` / `next song` / `previous song` | the media keys |
+| `switch window` / `switch to <app>` | `switch` |
+| `open youtube`, `open github.com` | the site, when no app of that name is installed |
+| `search youtube for X`, `play X on youtube`, `google X` | the results page |
+| `lock screen` | not instant: it goes to the model, then the gate |
 | `again` | repeat the last instant command within 15 s |

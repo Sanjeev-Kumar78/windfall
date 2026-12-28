@@ -36,6 +36,11 @@ pub trait Planner: Send {
     fn preferred_long_edge(&self) -> Option<u32> {
         None
     }
+    /// A copy that shares the connection, so a request can run on its own thread
+    /// and be left behind when it hangs.
+    fn duplicate(&self) -> Option<Box<dyn Planner>> {
+        None
+    }
     /// A one-line note for the user after a turn (e.g. "fell back to ollama").
     fn take_notice(&mut self) -> Option<String> {
         None
@@ -132,8 +137,14 @@ pub(crate) fn need_key(vendor: &str, keys: KeyLookup) -> Result<String> {
     }
 }
 
+/// Tried in this order when the chosen Gemini model is limited or missing.
+/// Measured 2026-12-28: Flash-Lite spoke after 0.7-2.6 s; the full Flash models
+/// took 6-47 s or never answered.
+const GEMINI_SIBLINGS: [&str; 2] = ["gemini:gemini-3.5-flash-lite", "gemini:gemini-3.1-flash-lite"];
+
 /// The configured planner plus its fallbacks (`fallbacks` in config; "auto"
-/// adds Claude when its key is saved and a local Ollama model when Ollama runs).
+/// adds Gemini Flash-Lite models when Gemini is the main provider, Claude when
+/// its key is saved and a local Ollama model when Ollama runs).
 /// Fallbacks that cannot be built (no key) are left out silently; if the
 /// primary cannot be built, the fallbacks still run.
 pub fn make_planner(spec: &str, cfg: &Config, keys: KeyLookup) -> Result<Box<dyn Planner>> {
@@ -144,6 +155,12 @@ pub fn make_planner(spec: &str, cfg: &Config, keys: KeyLookup) -> Result<Box<dyn
     let mut specs: Vec<String> = Vec::new();
     for f in &cfg.fallbacks {
         if f.trim().eq_ignore_ascii_case("auto") {
+            // Gemini limits each model separately: the same key often still works
+            // on another model.
+            let vendor = spec.split(':').next().unwrap_or("").trim();
+            if vendor.eq_ignore_ascii_case("gemini") || vendor.eq_ignore_ascii_case("google") {
+                specs.extend(GEMINI_SIBLINGS.map(String::from));
+            }
             if keys("ANTHROPIC_API_KEY").map(|k| !k.trim().is_empty()).unwrap_or(false) {
                 specs.push("anthropic:claude-opus-5-5".into());
             }
@@ -174,7 +191,7 @@ pub fn make_planner(spec: &str, cfg: &Config, keys: KeyLookup) -> Result<Box<dyn
         (0, Some(e)) => Err(e),
         (0, None) => unreachable!(),
         // Even one model goes in a chain: it retries a brief overload once.
-        (_, _) => Ok(Box::new(fallback::Chain::new(chain))),
+        (_, _) => Ok(Box::new(fallback::Chain::new(chain).with_max_wait(cfg.agent.max_wait_s))),
     }
 }
 

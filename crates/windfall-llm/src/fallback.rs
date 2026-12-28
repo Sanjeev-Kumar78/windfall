@@ -7,6 +7,8 @@
 
 use crate::{Planner, Usage};
 use anyhow::Result;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windfall_core::prompt::TurnRequest;
 
@@ -97,6 +99,67 @@ pub struct Chain {
     links: Vec<Link>,
     current: usize,
     notice: Option<String>,
+    /// Longest wait for a model's first words while another model could answer.
+    max_wait: Duration,
+}
+
+/// How often a silent request checks for Stop.
+const TICK: Duration = Duration::from_millis(50);
+/// A model that went silent is left alone this long.
+const SILENT_REST: Duration = Duration::from_secs(300);
+const SILENT: &str = "timed out: no answer after";
+
+/// One request on its own thread, so Stop works while the model is silent and a
+/// silent model can be given up on (`limit`). A request left behind ends by
+/// itself: nobody receives its text, so no command from it can run.
+fn ask(planner: &mut Box<dyn Planner>, req: &TurnRequest, limit: Option<Duration>, on_delta: &mut dyn FnMut(&str) -> bool) -> Result<Usage> {
+    enum Part {
+        Text(String),
+        End(Box<dyn Planner>, Result<Usage>),
+    }
+    let Some(mut p) = planner.duplicate() else { return planner.plan(req, on_delta) };
+    let (tx, rx) = crossbeam_channel::unbounded();
+    let req = req.clone();
+    let quit = Arc::new(AtomicBool::new(false));
+    let quit_seen = quit.clone();
+    std::thread::spawn(move || {
+        let r = p.plan(&req, &mut |d| tx.send(Part::Text(d.to_string())).is_ok() && !quit_seen.load(Ordering::SeqCst));
+        let _ = tx.send(Part::End(p, r));
+    });
+    let started = Instant::now();
+    let mut spoke = false;
+    loop {
+        match rx.recv_timeout(TICK) {
+            Ok(Part::Text(t)) => {
+                spoke |= !t.is_empty();
+                if !on_delta(&t) {
+                    // Mid-answer: the token count usually follows within moments.
+                    quit.store(true, Ordering::SeqCst);
+                    let until = Instant::now() + Duration::from_millis(150);
+                    while let Ok(part) = rx.recv_deadline(until) {
+                        if let Part::End(p, r) = part {
+                            *planner = p;
+                            return r;
+                        }
+                    }
+                    return Ok(Usage::default());
+                }
+            }
+            Ok(Part::End(p, r)) => {
+                *planner = p; // keeps what it learned about the model
+                return r;
+            }
+            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                if !on_delta("") {
+                    return Ok(Usage::default());
+                }
+                if let Some(l) = limit.filter(|l| !spoke && started.elapsed() >= *l) {
+                    anyhow::bail!("{SILENT} {} s", l.as_secs());
+                }
+            }
+            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => anyhow::bail!("the model request crashed"),
+        }
+    }
 }
 
 impl Chain {
@@ -105,7 +168,14 @@ impl Chain {
             links: planners.into_iter().map(|planner| Link { planner, resting_until: None, broken: false }).collect(),
             current: 0,
             notice: None,
+            max_wait: Duration::from_secs(15),
         }
+    }
+
+    /// Seconds to wait for first words before the next model takes over; 0 waits as long as it takes.
+    pub fn with_max_wait(mut self, seconds: u64) -> Chain {
+        self.max_wait = Duration::from_secs(seconds);
+        self
     }
 
     pub fn len(&self) -> usize {
@@ -148,9 +218,13 @@ impl Planner for Chain {
         };
         let mut last_err = None;
         let mut notes: Vec<String> = Vec::new();
+        let last = order.last().copied();
         for i in order {
             let mut streamed = false;
-            let mut r = self.links[i].planner.plan(req, &mut |d| {
+            // The last model, and a local one (it may be loading), get all the time they need.
+            let local = self.links[i].planner.preferred_long_edge().is_some();
+            let limit = (Some(i) != last && !local && !self.max_wait.is_zero()).then_some(self.max_wait);
+            let mut r = ask(&mut self.links[i].planner, req, limit, &mut |d| {
                 streamed |= !d.is_empty();
                 on_delta(d)
             });
@@ -161,7 +235,7 @@ impl Planner for Chain {
                 let is_timeout = low.contains("timed out") || low.contains("timeout");
                 if !streamed && !is_timeout && classify(e) == Some(Failure::Unavailable) {
                     std::thread::sleep(Duration::from_millis(1500));
-                    r = self.links[i].planner.plan(req, &mut |d| {
+                    r = ask(&mut self.links[i].planner, req, limit, &mut |d| {
                         streamed |= !d.is_empty();
                         on_delta(d)
                     });
@@ -184,7 +258,8 @@ impl Planner for Chain {
                     // Lines already streamed may have run: never replay them elsewhere.
                     let Some(kind) = kind.filter(|_| !streamed) else { return Err(e) };
                     let name = self.links[i].planner.name();
-                    match kind.rest() {
+                    let rest = if format!("{e:#}").contains(SILENT) { Some(SILENT_REST) } else { kind.rest() };
+                    match rest {
                         Some(d) => self.links[i].resting_until = Some(Instant::now() + d),
                         None => self.links[i].broken = true,
                     }
@@ -296,6 +371,61 @@ mod tests {
         let mut c = Chain::new(vec![a, b]);
         assert!(run(&mut c).is_err());
         assert_eq!(b_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    /// Says nothing for `wait`, then answers.
+    #[derive(Clone)]
+    struct Slow {
+        wait: Duration,
+        text: &'static str,
+    }
+    impl Planner for Slow {
+        fn name(&self) -> String {
+            self.text.trim().into()
+        }
+        fn duplicate(&self) -> Option<Box<dyn Planner>> {
+            Some(Box::new(self.clone()))
+        }
+        fn plan(&mut self, _: &TurnRequest, on_delta: &mut dyn FnMut(&str) -> bool) -> Result<Usage> {
+            std::thread::sleep(self.wait);
+            on_delta(self.text);
+            Ok(Usage::default())
+        }
+    }
+
+    #[test]
+    fn a_silent_model_hands_the_turn_over() {
+        let slow = Slow { wait: Duration::from_millis(1500), text: "slow\n" };
+        let fast = Slow { wait: Duration::ZERO, text: "fast\n" };
+        let mut c = Chain::new(vec![Box::new(slow.clone()), Box::new(fast)]);
+        c.max_wait = Duration::from_millis(200);
+        let t = Instant::now();
+        assert_eq!(run(&mut c).unwrap(), "fast\n");
+        assert!(t.elapsed() < Duration::from_millis(1200), "{:?}", t.elapsed());
+        assert!(c.take_notice().unwrap().contains("no answer"));
+        // It rests, so the next turn does not wait for it again.
+        let t = Instant::now();
+        assert_eq!(run(&mut c).unwrap(), "fast\n");
+        assert!(t.elapsed() < Duration::from_millis(190), "{:?}", t.elapsed());
+        // The only model is waited for.
+        let mut only = Chain::new(vec![Box::new(slow)]);
+        only.max_wait = Duration::from_millis(200);
+        assert_eq!(run(&mut only).unwrap(), "slow\n");
+    }
+
+    #[test]
+    fn stop_works_while_the_model_is_silent() {
+        let mut c = Chain::new(vec![Box::new(Slow { wait: Duration::from_millis(1500), text: "late\n" })]);
+        let req = TurnRequest { system: String::new(), messages: vec![], max_output_tokens: 0, effort: String::new() };
+        let t = Instant::now();
+        let mut got = String::new();
+        c.plan(&req, &mut |d| {
+            got.push_str(d);
+            false // the user pressed Stop
+        })
+        .unwrap();
+        assert!(t.elapsed() < Duration::from_millis(1000), "{:?}", t.elapsed());
+        assert!(got.is_empty());
     }
 
     #[test]

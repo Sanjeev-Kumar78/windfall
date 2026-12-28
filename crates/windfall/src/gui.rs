@@ -71,6 +71,16 @@ fn theme(ctx: &egui::Context) {
     });
 }
 
+/// "gemini:gemini-4-hydrogen (+2 fallbacks)" → "gemini-4-hydrogen · 2 fallbacks".
+fn short_model(name: &str) -> String {
+    let (model, rest) = name.split_once(" (+").unwrap_or((name, ""));
+    let model = model.split_once(':').map(|(_, m)| m).unwrap_or(model);
+    match rest.trim_end_matches(')') {
+        "" => model.to_string(),
+        r => format!("{model} · {r}"),
+    }
+}
+
 fn card(fill: egui::Color32) -> egui::Frame {
     egui::Frame::default().fill(fill).stroke(egui::Stroke::new(1.0_f32, BORDER)).corner_radius(6).inner_margin(egui::Margin::symmetric(11, 8))
 }
@@ -106,6 +116,8 @@ enum Msg {
     Transcript(Result<String, String>),
     Hotkey(usize),
     Learned(Result<String, String>),
+    /// What Learn app is reading right now.
+    Learning(String),
     Live(crate::live::LiveEvent),
     Models(String, Result<Vec<String>, String>),
 }
@@ -175,14 +187,15 @@ fn worker(cfg: Config, cancel_out: Sender<Arc<AtomicBool>>, jobs: Receiver<Job>,
                 load(&mut agent, &ui);
             }
             Job::Task(t) => {
-                if agent.planner_name().is_none() {
+                // Built-in commands work without any model set up.
+                if agent.planner_name().is_none() && windfall_core::instant::match_instant(&t, (0, 0)).is_none() {
                     load(&mut agent, &ui);
                 }
                 ui.send(Msg::Busy(true));
                 windfall_win::hooks::reset();
                 agent.cancel.store(false, Ordering::SeqCst);
                 if agent.mode.acts() {
-                    windfall_win::overlay::status(Some("Windfall is working · Esc twice to stop"));
+                    windfall_win::overlay::status(Some(&format!("Working in {} mode · Esc twice to stop", agent.mode.label())));
                 }
                 let o = agent.run_task(&t, &ui);
                 windfall_win::overlay::status(None);
@@ -215,6 +228,10 @@ struct Pending {
 }
 
 struct App {
+    /// Frames drawn so far (counted to 3, for start-up timing).
+    frames: u8,
+    /// The combinations Windows gave us: show the panel, and voice.
+    hotkeys: [Option<String>; 2],
     /// Windows' animation setting, read at start.
     anim: bool,
     cfg: Config,
@@ -248,28 +265,45 @@ struct App {
     rec: Option<crate::voice::Recorder>,
 }
 
-fn tray_icon_image() -> tray_icon::Icon {
-    // A 32×32 teal disc with a white "w"-ish chevron: drawn, not shipped.
-    let n = 32usize;
+/// Windfall's mark: an amber W on a dark rounded square, drawn here so the
+/// taskbar, the tray and the title bar match.
+fn icon_rgba(n: usize) -> Vec<u8> {
     let mut rgba = vec![0u8; n * n * 4];
+    let pts = [(0.20f32, 0.30f32), (0.35, 0.72), (0.50, 0.42), (0.65, 0.72), (0.80, 0.30)];
+    let px = 1.0 / n as f32;
     for y in 0..n {
         for x in 0..n {
-            let (fx, fy) = (x as f32 - 15.5, y as f32 - 15.5);
-            let d = (fx * fx + fy * fy).sqrt();
+            let (u, v) = ((x as f32 + 0.5) * px, (y as f32 + 0.5) * px);
+            // Distance to the rounded square, then to the W's strokes.
+            let (qx, qy) = ((u - 0.5).abs() - 0.28, (v - 0.5).abs() - 0.28);
+            let sq = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() - 0.20;
+            let w = pts
+                .windows(2)
+                .map(|p| {
+                    let ((ax, ay), (bx, by)) = (p[0], p[1]);
+                    let (dx, dy) = (bx - ax, by - ay);
+                    let t = (((u - ax) * dx + (v - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+                    ((u - ax - t * dx).powi(2) + (v - ay - t * dy).powi(2)).sqrt()
+                })
+                .fold(f32::MAX, f32::min)
+                - 0.055;
+            let cover = |d: f32| (0.5 - d / px).clamp(0.0, 1.0);
+            let (bg, ink) = (cover(sq), cover(w));
+            let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * ink) as u8;
             let i = (y * n + x) * 4;
-            if d < 15.0 {
-                let chevron = (fy - 4.0 + (fx.abs() * 0.0)).abs() < 2.5 && fx.abs() < 9.0
-                    || ((fy + 2.0) - (fx.abs() - 9.0) * -0.9).abs() < 2.0 && fx.abs() < 9.0;
-                let (r, g, b) = if chevron { (255, 255, 255) } else { (16, 150, 160) };
-                rgba[i..i + 4].copy_from_slice(&[r, g, b, 255]);
-            }
+            rgba[i..i + 4].copy_from_slice(&[mix(28, ACCENT.r()), mix(28, ACCENT.g()), mix(27, ACCENT.b()), (bg * 255.0) as u8]);
         }
     }
-    tray_icon::Icon::from_rgba(rgba, n as u32, n as u32).expect("icon")
+    rgba
+}
+
+fn tray_icon_image() -> tray_icon::Icon {
+    tray_icon::Icon::from_rgba(icon_rgba(32), 32, 32).expect("icon")
 }
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>, cfg: Config) -> App {
+        crate::timing("window and OpenGL ready");
         let ctx = cc.egui_ctx.clone();
         theme(&ctx);
         let (tx, rx) = unbounded();
@@ -286,18 +320,23 @@ impl App {
 
         // Global hotkeys: ask, talk.
         let mut status = String::new();
+        let hotkeys;
         {
             let tx = tx.clone();
             let ctx = ctx.clone();
-            let failed = windfall_win::hotkey::register(vec![cfg.hotkeys.ask.clone(), cfg.hotkeys.talk.clone()], move |i| {
-                let _ = tx.send(Msg::Hotkey(i));
-                ctx.request_repaint();
-            });
-            if !failed.is_empty() {
-                status = format!("hotkey taken by another app: {} (change it in config)", failed.join(", "));
-            }
+            // The usual combination first, then spares: another app may own it.
+            let with = |first: &str, spares: &[&str]| std::iter::once(first).chain(spares.iter().copied()).map(str::to_string).collect::<Vec<_>>();
+            let got = windfall_win::hotkey::register(
+                vec![with(&cfg.hotkeys.ask, &["ctrl+alt+w", "ctrl+shift+space", "ctrl+alt+j"]), with(&cfg.hotkeys.talk, &["ctrl+alt+b", "ctrl+alt+k"])],
+                move |i| {
+                    let _ = tx.send(Msg::Hotkey(i));
+                    ctx.request_repaint();
+                },
+            );
+            hotkeys = [got.first().cloned().flatten(), got.get(1).cloned().flatten()];
         }
 
+        crate::timing("hotkeys registered");
         // Tray.
         use tray_icon::menu::{Menu, MenuItem};
         let show = MenuItem::new("Show Windfall", true, None);
@@ -312,14 +351,19 @@ impl App {
             .build()
             .ok();
 
+        crate::timing("tray icon added");
         windfall_win::overlay::start();
+        crate::timing("overlay started");
         let live = cfg.mode.acts();
         if let Err(e) = windfall_win::hooks::Hooks::install() {
             status = format!("Esc-twice hook failed ({e}); live modes are off");
         }
         let mode = if live && !windfall_win::hooks::Hooks::installed() { Mode::DryRun } else { cfg.mode };
 
+        crate::timing("hooks installed");
         App {
+            frames: 0,
+            hotkeys,
             anim: crate::gui3d::animations_enabled(),
             sp: settings::Panel::from_config(&cfg),
             pending_suggestion: None,
@@ -327,7 +371,7 @@ impl App {
             cfg,
             input: String::new(),
             rows: vec![Row::Info(
-                "Type a task, e.g. “open Downloads and sort by date”. Esc twice stops; moving the mouse pauses Drive mode.".into(),
+                "Type it, press Voice, or go Live to talk. Everyday commands like “open Spotify”, “scroll down” or “volume 40” run at once, without a model.".into(),
             )],
             busy: false,
             status,
@@ -380,12 +424,21 @@ impl App {
 
     fn submit(&mut self) {
         let t = self.input.trim().to_string();
-        if t.is_empty() || self.busy || self.learning || self.live.is_some() {
+        if t.is_empty() {
             return;
         }
+        if self.busy || self.learning || self.live.is_some() {
+            // Keep the text and say why nothing happened.
+            self.status = if self.live.is_some() { "End Live to send a typed task" } else { "Still working: press Stop, or wait, then send this" }.into();
+            return;
+        }
+        self.input.clear();
+        self.run_task(t);
+    }
+
+    fn run_task(&mut self, t: String) {
         self.busy = true;
         self.push_row(Row::User(t.clone()));
-        self.input.clear();
         let _ = self.jobs.send(Job::Task(t));
     }
 
@@ -417,7 +470,7 @@ impl App {
             match crate::voice::Recorder::start() {
                 Ok(r) => {
                     self.rec = Some(r);
-                    self.status = format!("listening… press {} again to send", self.cfg.hotkeys.talk);
+                    self.status = "Listening. Press Send voice when you are done".into();
                 }
                 Err(e) => self.status = format!("microphone: {e}"),
             }
@@ -447,7 +500,15 @@ impl App {
                         self.push_row(Row::Say(t))
                     }
                     Event::Answer(t) => self.push_row(Row::Say(t.replace("\\n", "\n"))),
-                    Event::Done(t) => self.push_row(Row::Done(t)),
+                    Event::Done(t) => {
+                        // A built-in command is one step: its result line says it all.
+                        if t.ends_with("no model") {
+                            while matches!(self.rows.last(), Some(Row::Line(..) | Row::Result(_))) {
+                                self.rows.pop();
+                            }
+                        }
+                        self.push_row(Row::Done(t))
+                    }
                     Event::Error(t) => self.push_row(Row::Error(t)),
                     Event::Usage { total_in, total_out, cached, .. } => self.tokens = (total_in, total_out, cached),
                 },
@@ -463,6 +524,7 @@ impl App {
                     }
                 }
                 Msg::Planner(p) => self.planner = p,
+                Msg::Transcript(Ok(t)) if t.trim().is_empty() => self.status = "I heard nothing; try again closer to the microphone".into(),
                 Msg::Transcript(Ok(t)) => {
                     self.status.clear();
                     self.input = t;
@@ -509,6 +571,7 @@ impl App {
                     // A chosen model the provider no longer lists keeps its name.
                     self.sp.models.insert(v, r);
                 }
+                Msg::Learning(s) => self.status = s,
                 Msg::Learned(r) => {
                     self.learning = false;
                     self.status.clear();
@@ -530,7 +593,8 @@ impl App {
             }
         }
         while let Ok(ev) = tray_icon::TrayIconEvent::receiver().try_recv() {
-            if let tray_icon::TrayIconEvent::DoubleClick { .. } = ev {
+            use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
+            if matches!(ev, TrayIconEvent::DoubleClick { .. } | TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. }) {
                 Self::show(ctx);
             }
         }
@@ -601,7 +665,10 @@ impl App {
         windfall_win::hooks::reset();
         let deep = self.mode.acts();
         self.learning = true;
-        self.status = format!("learning {}{}", target.exe, if deep { " (tabs and menus)" } else { "" });
+        let name = windfall_agent::knowledge::app_name(&target.title, &target.exe);
+        self.status = format!("Learning {name}…");
+        // Its result appears in the conversation, not behind Settings.
+        self.settings = false;
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
@@ -617,10 +684,15 @@ impl App {
                 windfall_win::winlist::activate(target.handle());
                 std::thread::sleep(Duration::from_millis(300));
             }
-            let r = windfall_agent::knowledge::explore(&target, deep, &|_| {}).and_then(|m| {
-                m.save()?;
-                Ok(format!("Learned {} controls in {} across {} sections. Tasks there now start informed.", m.count(), m.exe, m.sections.len()))
+            windfall_win::overlay::status(Some(&format!("Learning {name} · Esc twice to stop")));
+            let step = |p: &str| {
+                let _ = tx.send(Msg::Learning(format!("Learning {name}: {p}")));
+                ctx.request_repaint();
+            };
+            let r = windfall_agent::knowledge::learn(&target, deep, &step).map(|(_, report)| {
+                if deep { report } else { format!("{report} In Background mode it also opens the menus and tabs to learn what is inside.") }
             });
+            windfall_win::overlay::status(None);
             let _ = tx.send(Msg::Learned(r.map_err(|e| e.to_string())));
             ctx.request_repaint();
         });
@@ -629,16 +701,21 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.frames < 3 {
+            self.frames += 1;
+            crate::timing("frame");
+            if self.frames == 2 {
+                windfall_win::overlay::status(None); // "starting…"
+            }
+        }
         self.pump(ctx);
         use crate::gui3d::{self, OrbState};
         let active = self.busy || self.learning || self.live.is_some();
-        // Smooth 3D only while something happens; a slow idle drift otherwise.
-        ctx.request_repaint_after(Duration::from_millis(match (self.anim, active) {
-            (true, true) => 33,
-            (true, false) => 100,
-            (false, _) => 250,
-        }));
-        let tm = if self.anim { ctx.input(|i| i.time) as f32 } else { 0.6 };
+        // The sphere turns only while something happens; idle, the panel just
+        // wakes twice a second for the tray and the window in front.
+        let turning = self.anim && active;
+        ctx.request_repaint_after(Duration::from_millis(if turning { 33 } else { 500 }));
+        let tm = if turning { ctx.input(|i| i.time) as f32 } else { 0.6 };
         let orb_state = if self.live.is_some() {
             OrbState::Live
         } else if self.busy || self.learning {
@@ -688,19 +765,8 @@ impl eframe::App for App {
                     let (r, _) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::hover());
                     gui3d::orb(ui.painter(), r.center(), 8.0, tm, orb_state, ACCENT, false);
                     ui.label(egui::RichText::new("Windfall").size(16.0).strong());
-                    // The model, as a link to the picker.
-                    let (text, color, tip) = match &self.planner {
-                        Ok(n) => (n.clone(), MUTED, "Change the model".to_string()),
-                        Err(e) => ("Choose a model".to_string(), ACCENT, e.clone()),
-                    };
-                    let shown: String = text.chars().take(42).collect();
-                    if ui.add(egui::Button::new(egui::RichText::new(shown).size(12.5).color(color)).frame(false)).on_hover_text(tip).clicked() {
-                        self.settings = true;
-                        self.sp = settings::Panel::from_config(&self.cfg);
-                        self.sp.tab = settings::Tab::Model;
-                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.add(egui::Button::new(if self.settings { "Close settings" } else { "Settings" })).clicked() {
+                        if ui.add(egui::Button::new(if self.settings { "Back" } else { "Settings" })).clicked() {
                             self.settings = !self.settings;
                             self.sp = settings::Panel::from_config(&self.cfg);
                         }
@@ -714,7 +780,9 @@ impl eframe::App for App {
                         {
                             self.toggle_live(ctx);
                         }
-                        let learn = egui::Button::new(if self.learning { "Learning…" } else { "Learn app" });
+                        // Say which app: the one used last, not this panel.
+                        let app = self.last_app.as_ref().map(|w| windfall_agent::knowledge::app_name(&w.title, &w.exe)).filter(|n| n.chars().count() <= 14);
+                        let learn = egui::Button::new(if self.learning { "Learning…".to_string() } else { format!("Learn {}", app.as_deref().unwrap_or("app")) });
                         let tip = match &self.last_app {
                             Some(w) => format!("Map the buttons, menus and settings of {} so tasks there start informed.", w.exe),
                             None => "Click an app first; Windfall maps its buttons, menus and settings.".into(),
@@ -725,15 +793,35 @@ impl eframe::App for App {
                     });
                 });
                 ui.add_space(8.0);
-                // Mode: one segmented control, with what the mode means beside it.
+                // The mode in words first, then the control that changes it.
+                let (name, what, color) = match self.mode {
+                    Mode::Background => ("Background", "does the task; your mouse stays yours", OK),
+                    Mode::Drive => ("Drive", "does the task with your real mouse and keyboard", WARN),
+                    Mode::Guide => ("Guide", "shows you where to click; does nothing itself", ACCENT),
+                    Mode::DryRun => ("Preview", "only lists the steps; nothing happens", ACCENT),
+                };
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new("Mode:").size(13.0).color(MUTED));
+                    ui.label(egui::RichText::new(name).size(14.0).strong().color(color));
+                    ui.label(egui::RichText::new(what).size(12.5).color(MUTED));
+                });
+                ui.add_space(2.0);
                 ui.horizontal(|ui| {
                     let before = self.mode;
-                    let mut modes = vec![(Mode::DryRun, "Preview"), (Mode::Background, "Background")];
+                    let mut modes = vec![(Mode::Background, "Background")];
                     if self.cfg.allow_drive {
                         modes.push((Mode::Drive, "Drive"));
                     }
-                    modes.push((Mode::Guide, "Guide"));
+                    modes.extend([(Mode::Guide, "Guide"), (Mode::DryRun, "Preview")]);
                     settings::segmented(ui, &mut self.mode, &modes);
+                    if !self.cfg.allow_drive {
+                        let b = egui::Button::new(egui::RichText::new("Drive is off").size(12.0).color(MUTED).underline()).frame(false);
+                        if ui.add(b).on_hover_text("Drive uses your real mouse and keyboard. Turn it on in Settings, Behaviour").clicked() {
+                            self.settings = true;
+                            self.sp = settings::Panel::from_config(&self.cfg);
+                            self.sp.tab = settings::Tab::Behaviour;
+                        }
+                    }
                     if self.mode != before {
                         if self.mode.acts() && !windfall_win::hooks::Hooks::installed() {
                             self.mode = before;
@@ -742,55 +830,47 @@ impl eframe::App for App {
                             let _ = self.jobs.send(Job::SetMode(self.mode));
                         }
                     }
-                    if windfall_win::hooks::stop_requested() {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.add(egui::Button::new(egui::RichText::new("Resume").size(11.5).color(egui::Color32::BLACK)).fill(OK)).clicked() {
-                                windfall_win::hooks::reset();
-                                self.status = "Emergency stop cleared".into();
-                            }
-                            pill(ui, "STOPPED", ERR);
-                        });
+                });
+                // The model in use, as a link to the picker.
+                let (text, color, tip) = match &self.planner {
+                    Ok(n) => (short_model(n), TEXT, format!("{n}. Click to change")),
+                    Err(e) if e.starts_with("loading") => ("loading…".to_string(), MUTED, e.clone()),
+                    Err(e) => ("choose one".to_string(), ACCENT, e.clone()),
+                };
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().interact_size.y = 20.0;
+                    ui.label(egui::RichText::new("Model").size(12.0).color(MUTED));
+                    let b = egui::Button::new(egui::RichText::new(text).size(12.0).color(color).underline()).frame(false);
+                    if ui.add(b).on_hover_text(tip).clicked() {
+                        self.settings = true;
+                        self.sp = settings::Panel::from_config(&self.cfg);
+                        self.sp.tab = settings::Tab::Model;
                     }
                 });
-                let what = match self.mode {
-                    Mode::DryRun => "Shows what it would do; nothing is clicked.",
-                    Mode::Background => "Works through app controls; your pointer stays yours.",
-                    Mode::Drive => "Real mouse and keyboard; touch the mouse to pause.",
-                    Mode::Guide => "Points at things and explains; never clicks.",
-                };
-                ui.add_space(2.0);
-                ui.label(egui::RichText::new(what).size(12.0).color(MUTED));
+                if self.settings {
+                    return;
+                }
                 ui.add_space(4.0);
-                // Fast built-in actions (zero LLM round-trip).
+                // Built-in commands: the same path as typing them, so they show in
+                // the list, obey the mode and never block the panel.
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().button_padding = egui::vec2(8.0, 3.0);
                     ui.spacing_mut().interact_size.y = 22.0;
-                    for (label, cmd) in [
-                        ("Sound", "ms-settings:sound"),
-                        ("Downloads", "downloads"),
+                    let free = !self.busy && !self.learning && self.live.is_none();
+                    for (label, task, tip) in [
+                        ("Downloads", "open downloads", "Open the Downloads folder"),
+                        ("Sound", "open ms-settings:sound", "Open sound settings"),
+                        ("Snap left", "snap left", "Put the window in front on the left half"),
+                        ("Snap right", "snap right", "Put the window in front on the right half"),
                     ] {
-                        if ui.add(egui::Button::new(egui::RichText::new(label).size(11.5).color(MUTED)).fill(CARD)).clicked() {
-                            if let Err(e) = windfall_win::launch::open(cmd) {
-                                self.status = format!("Could not open {label}: {e}");
-                            } else {
-                                self.status = format!("Opened {label}");
-                            }
+                        let b = egui::Button::new(egui::RichText::new(label).size(11.5).color(MUTED)).fill(CARD);
+                        if ui.add_enabled(free, b).on_hover_text(tip).clicked() {
+                            self.run_task(task.to_string());
                         }
                     }
-                    for (label, side) in [("Snap L", "snap:left"), ("Snap R", "snap:right")] {
-                        if ui.add(egui::Button::new(egui::RichText::new(label).size(11.5).color(MUTED)).fill(CARD)).clicked() {
-                            if let Some(w) = windfall_agent::observe::target_window() {
-                                if let Err(e) = windfall_win::winlist::set_window_state(w.hwnd, side) {
-                                    self.status = format!("{label} failed: {e}");
-                                } else {
-                                    self.status = format!("Snapped {}", w.exe);
-                                }
-                            }
-                        }
-                    }
-                    if ui.add(egui::Button::new(egui::RichText::new("Clear").size(11.5).color(MUTED)).fill(CARD)).clicked() {
+                    let b = egui::Button::new(egui::RichText::new("Clear drawings").size(11.5).color(MUTED)).fill(CARD);
+                    if ui.add(b).on_hover_text("Remove arrows and boxes from the screen").clicked() {
                         windfall_win::overlay::clear();
-                        self.status = "Overlay cleared".into();
                     }
                 });
             });
@@ -814,20 +894,24 @@ impl eframe::App for App {
                             .frame(false)
                             .desired_rows(2)
                             .desired_width(f32::INFINITY)
-                            .hint_text("Ask Windfall to do something…"),
+                            // Enter sends; Shift+Enter starts a new line.
+                            .return_key(egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter))
+                            .hint_text("Type a task, e.g. open Spotify"),
                     );
                     if self.focus_input {
                         resp.request_focus();
                         self.focus_input = false;
                     }
                     enter = resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
-                    if enter {
-                        while self.input.ends_with('\n') {
-                            self.input.pop();
-                        }
-                    }
                     ui.horizontal(|ui| {
-                        if ui.add(egui::Button::new(egui::RichText::new("Voice").size(12.5)).frame(false)).on_hover_text(format!("Hold a short voice task ({})", self.cfg.hotkeys.talk)).clicked() {
+                        #[cfg(feature = "voice")]
+                        let recording = self.rec.is_some();
+                        #[cfg(not(feature = "voice"))]
+                        let recording = false;
+                        let (label, color) = if recording { ("Send voice", ERR) } else { ("Voice", TEXT) };
+                        let keys = self.hotkeys[1].as_ref().map(|k| format!(" ({k})")).unwrap_or_default();
+                        let b = egui::Button::new(egui::RichText::new(label).size(12.5).color(color));
+                        if ui.add_enabled(recording || !self.busy, b).on_hover_text(format!("Press, say a task, press again to send{keys}")).clicked() {
                             self.toggle_talk(ctx);
                         }
                         if matches!(self.rows.last(), Some(Row::Error(t)) if t.contains("'resume'")) && !self.busy {
@@ -850,15 +934,19 @@ impl eframe::App for App {
                                 let ready = !self.input.trim().is_empty();
                                 let b = egui::Button::new(egui::RichText::new("Send").color(if ready { egui::Color32::BLACK } else { MUTED }))
                                     .fill(if ready { ACCENT } else { CARD_HI });
-                                if ui.add(b).clicked() || enter {
+                                if ui.add(b).clicked() {
                                     self.submit();
                                 }
                             }
                         });
                     });
                 });
+                if enter {
+                    self.submit();
+                }
                 ui.add_space(2.0);
-                ui.label(egui::RichText::new(format!("{} opens Windfall · Esc×2 or Pause stops it", self.cfg.hotkeys.ask)).size(11.5).color(MUTED.gamma_multiply(0.8)));
+                let show = self.hotkeys[0].as_ref().map(|k| format!("{k} shows this panel · ")).unwrap_or_default();
+                ui.label(egui::RichText::new(format!("{show}Esc twice stops")).size(11.5).color(MUTED.gamma_multiply(0.8)));
             });
 
         egui::CentralPanel::default().frame(egui::Frame::default().fill(BG).inner_margin(egui::Margin::symmetric(14, 8))).show(ctx, |ui| {
@@ -925,7 +1013,7 @@ impl eframe::App for App {
                             ui.add_space(2.0);
                             ui.label(egui::RichText::new(t).size(12.5).color(MUTED));
                             ui.add_space(10.0);
-                            for ex in ["Open Downloads and sort by date modified", "Turn on dark mode in Settings", "Remember that my reports are in Documents\\Reports"] {
+                            for ex in ["Open Spotify", "Search YouTube for lofi music", "Open Downloads and sort by date modified"] {
                                 if ui.add(egui::Button::new(egui::RichText::new(ex).size(13.0)).fill(CARD).min_size(egui::vec2(width, 30.0))).clicked() {
                                     suggestion = Some(ex.to_string());
                                 }
@@ -957,14 +1045,43 @@ impl eframe::App for App {
 }
 
 pub fn run(cfg: Config) -> Result<()> {
+    // One panel: starting Windfall again shows the one that is running.
+    let Some(_panel) = windfall_win::winlist::claim_panel() else {
+        if !windfall_win::winlist::show_other_panel(TITLE, Duration::from_secs(12)) {
+            return Err(anyhow!("Windfall is already running but its window did not come up; end windfall.exe in Task Manager and try again"));
+        }
+        return Ok(());
+    };
+    // Windows needs a second or more to set up graphics: say so at once.
+    windfall_win::overlay::status(Some("starting…"));
+    let level = |on: bool| if on { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(TITLE)
+            .with_icon(egui::IconData { rgba: icon_rgba(64), width: 64, height: 64 })
             .with_inner_size([500.0, 720.0])
-            .with_min_inner_size([320.0, 300.0])
-            .with_always_on_top(),
+            .with_min_inner_size([420.0, 420.0])
+            .with_window_level(level(cfg.panel_on_top)),
         ..Default::default()
     };
     eframe::run_native(TITLE, options, Box::new(move |cc| Ok(Box::new(App::new(cc, cfg)))))
         .map_err(|e| anyhow!("window: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn model_names_are_short() {
+        assert_eq!(short_model("gemini:gemini-4-hydrogen (+2 fallbacks)"), "gemini-4-hydrogen · 2 fallbacks");
+        assert_eq!(short_model("ollama:qwen3-vl:8b"), "qwen3-vl:8b");
+    }
+
+    #[test]
+    fn icon_has_ink_and_clear_corners() {
+        let i = icon_rgba(32);
+        assert_eq!(i[3], 0, "corner is transparent");
+        assert!(i.chunks(4).any(|p| p[0] == ACCENT.r() && p[3] == 255));
+    }
 }
