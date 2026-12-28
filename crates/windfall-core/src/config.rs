@@ -33,6 +33,8 @@ pub struct Config {
     /// Gemini Live model for the Live button and `windfall live`.
     pub live_model: String,
     pub live_fallbacks: Vec<String>,
+    /// Keep the panel above other windows.
+    pub panel_on_top: bool,
     pub learn: LearnConfig,
     pub decide: DecideConfig,
     pub retention: RetentionConfig,
@@ -101,6 +103,9 @@ pub struct AgentConfig {
     pub max_lines_per_turn: usize,
     /// Wall-clock limit for one task, seconds.
     pub max_seconds: u64,
+    /// Seconds to wait for a model to start answering before the next fallback
+    /// takes the turn; 0 waits as long as it takes.
+    pub max_wait_s: u64,
     pub max_output_tokens: u32,
     /// Effort hint for providers that take one (Anthropic, OpenAI reasoning).
     pub effort: String,
@@ -124,8 +129,6 @@ pub struct VisionConfig {
     pub max_elements: usize,
     /// Send the element table (UI Automation).
     pub elements: bool,
-    /// Skip the image when the screen did not change since the last turn.
-    pub skip_unchanged: bool,
     /// Settle: wait up to this many ms for the screen to stop changing after acting.
     pub settle_ms: u64,
     /// Draw compact numbered `#N` badges on up to 40 interactive controls inside the screenshot (Set-of-Marks).
@@ -179,6 +182,7 @@ impl Default for Config {
             fallbacks: vec!["auto".into()],
             live_model: "gemini-4-live".into(),
             live_fallbacks: Vec::new(),
+            panel_on_top: true,
             learn: LearnConfig::default(),
             decide: DecideConfig::default(),
             retention: RetentionConfig::default(),
@@ -192,6 +196,7 @@ impl Default for AgentConfig {
             max_turns: 25,
             max_lines_per_turn: 8,
             max_seconds: 600,
+            max_wait_s: 15,
             max_output_tokens: 4096,
             effort: "low".into(),
             history_turns: 6,
@@ -209,7 +214,6 @@ impl Default for VisionConfig {
             jpeg_quality: 88,
             max_elements: 120,
             elements: true,
-            skip_unchanged: true,
             settle_ms: 1500,
             set_of_marks: true,
             ocr_fallback: true,

@@ -12,6 +12,40 @@ pub fn own_logs() -> Vec<std::path::PathBuf> {
     OWN.lock().clone()
 }
 
+/// The reason in a failed result, fit to keep: quoted text (names, typed
+/// words, titles) is left out, so nothing personal stays in the logs.
+pub fn why(result: &str) -> String {
+    let bad = result.lines().find(|l| !l.trim().is_empty() && !l.starts_with("ok")).unwrap_or("");
+    let (mut out, mut quoted) = (String::new(), false);
+    for c in bad.chars() {
+        if c == '"' {
+            quoted = !quoted;
+            if quoted {
+                out.push('…');
+            }
+        } else if !quoted {
+            out.push(c);
+        }
+    }
+    // Unquoted typed text sits before the reason: keep the verb and the reason.
+    let out = match out.split_once(": ") {
+        Some((head, reason)) if head.starts_with("fail ") || head.starts_with("denied ") || head.starts_with("declined ") => {
+            format!("{}: {reason}", head.split_whitespace().take(2).collect::<Vec<_>>().join(" "))
+        }
+        _ => out,
+    };
+    crate::knowledge::redact(&windfall_core::elements::sanitize(&out, 160))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn why_keeps_the_reason_and_drops_quoted_text() {
+        assert_eq!(super::why("ok open\nfail type #4 \"my secret\": stale_target: no element #4"), "fail type: stale_target: no element #4");
+        assert!(!super::why("fail switch \"Bank - Jo\": no open window matches \"Bank - Jo\"").contains("Bank"));
+    }
+}
+
 pub struct RunLog {
     file: Option<File>,
 }

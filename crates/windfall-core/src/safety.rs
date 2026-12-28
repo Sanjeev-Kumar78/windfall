@@ -123,6 +123,34 @@ pub fn normalize_open_name(raw: &str) -> String {
     s.to_string()
 }
 
+/// "youtube.com" or "github.com/foo" (no scheme): the https address it means.
+/// Only well-known endings count, so file names never become addresses.
+pub fn web_address(name: &str) -> Option<String> {
+    const ENDINGS: &[&str] = &[
+        "com", "org", "net", "io", "dev", "app", "ai", "in", "co", "uk", "us", "edu", "gov", "me", "tv", "gg", "xyz", "info", "eu", "de", "fr", "ca", "au",
+    ];
+    let n = name.trim();
+    let host = n.split('/').next().unwrap_or("");
+    let labels: Vec<&str> = host.split('.').collect();
+    let ok = labels.len() >= 2
+        && labels.iter().all(|l| !l.is_empty() && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+        && ENDINGS.contains(&labels.last().unwrap_or(&"").to_ascii_lowercase().as_str())
+        && !n.chars().any(|c| c.is_whitespace() || c == '\\' || c == '"');
+    ok.then(|| format!("https://{n}"))
+}
+
+/// Shells and system tools that always need the user's OK, however they were
+/// named: "powershell", "Command Prompt", "Developer PowerShell for VS".
+pub fn is_shell_app(name: &str) -> bool {
+    const EXACT: &[&str] = &[
+        "cmd", "command prompt", "powershell", "windows powershell", "pwsh", "wt",
+        "mshta", "wscript", "cscript", "regedit", "registry editor", "rundll32",
+        "regsvr32", "certutil", "bitsadmin",
+    ];
+    let n = name.trim().to_ascii_lowercase();
+    EXACT.contains(&n.as_str()) || ["powershell", "command prompt", "registry editor"].iter().any(|w| n.contains(w))
+}
+
 /// Strip trailing spaces/dots and NTFS alternate data streams (preserving a
 /// leading drive colon like `C:\...`) before checking file extensions.
 fn canonical_ext_target(n: &str) -> &str {
@@ -261,6 +289,8 @@ impl Gate {
                 // the executor (it knows the physical location); see `check_under`.
                 Verdict::Allow
             }
+            // A file leaves its folder for another app, often the internet.
+            Command::Attach { path } => Verdict::Confirm(format!("give the file \"{path}\" to {}", if cx.app.is_empty() { "the app in front" } else { cx.app })),
             Command::Open { name } => {
                 let norm = normalize_open_name(name);
                 if norm.is_empty() {
@@ -285,17 +315,14 @@ impl Gate {
                     ".py", ".pyw", ".rb", ".pl", ".sh", ".docm", ".xlsm", ".pptm",
                     ".appref-ms", ".gadget", ".diagcab",
                 ];
-                if script.iter().any(|ext| clean.ends_with(ext)) {
+                // "youtube.com" is a site: the launcher always opens it as https.
+                let site = !n.contains('/') && web_address(&norm).is_some();
+                if !site && script.iter().any(|ext| clean.ends_with(ext)) {
                     return Verdict::Confirm(format!("run the script, shortcut, or installer \"{norm}\""));
                 }
                 let bare_stem = clean.rsplit(['\\', '/']).next().unwrap_or(clean);
                 let bare_no_exe = bare_stem.strip_suffix(".exe").unwrap_or(bare_stem);
-                const RISKY_SHELLS: &[&str] = &[
-                    "cmd", "command prompt", "powershell", "windows powershell", "pwsh", "wt",
-                    "mshta", "wscript", "cscript", "regedit", "registry editor", "rundll32",
-                    "regsvr32", "certutil", "bitsadmin",
-                ];
-                if RISKY_SHELLS.contains(&bare_no_exe) {
+if is_shell_app(bare_no_exe) {
                     return Verdict::Confirm(format!("launch shell or system tool \"{norm}\""));
                 }
                 if clean.ends_with(".exe") && (n.contains('\\') || n.contains('/') || n.contains(':')) {
@@ -328,6 +355,16 @@ impl Gate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn web_addresses_and_shells() {
+        assert_eq!(web_address("youtube.com").as_deref(), Some("https://youtube.com"));
+        assert_eq!(web_address("github.com/a/b").as_deref(), Some("https://github.com/a/b"));
+        for no in ["report.docx", "setup.exe", "notes", "C:\\x.com", "a b.com", "..com", ".\\run.com"] {
+            assert_eq!(web_address(no), None, "{no}");
+        }
+        assert!(is_shell_app("Command Prompt") && is_shell_app("Windows PowerShell ISE") && !is_shell_app("Spotify"));
+    }
     use crate::command::parse_line;
     use crate::geometry::Rect;
 
@@ -357,6 +394,17 @@ mod tests {
             held: &[],
         };
         g.check(&parse_line(line).unwrap(), &cx)
+    }
+
+    /// A file never goes to another app without a question that names both.
+    #[test]
+    fn attach_always_asks() {
+        for app in ["chrome.exe", ""] {
+            match check(r#"attach "C:\\a\\cv.pdf""#, app, &[], None) {
+                Verdict::Confirm(q) => assert!(q.contains("cv.pdf") && (app.is_empty() || q.contains(app)), "{q}"),
+                v => panic!("{v:?}"),
+            }
+        }
     }
 
     #[test]

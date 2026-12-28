@@ -112,7 +112,7 @@ pub fn execute(cmd: &Command, cx: &TurnCtx) -> Result<String> {
     }
     // Commands that switch apps, launch something, or release held keys must
     // still work even when the current foreground window is elevated.
-    if !matches!(cmd, Command::Switch { .. } | Command::Open { .. } | Command::Reveal { .. } | Command::Release { .. }) {
+    if !matches!(cmd, Command::Switch { .. } | Command::Open { .. } | Command::Reveal { .. } | Command::Release { .. } | Command::Volume { .. }) {
         target_ok(cx)?;
     }
     let drive = cx.mode == Mode::Drive;
@@ -205,6 +205,7 @@ pub fn execute(cmd: &Command, cx: &TurnCtx) -> Result<String> {
                 }
             }
             Command::Switch { name } => switch_to(name, cx.target, drive),
+            Command::Volume { action } => windfall_win::volume::set(action),
             Command::Window { action } => {
                 let t = cx.target.ok_or_else(|| anyhow!("no target window"))?;
                 winlist::set_window_state(t.hwnd, action)
@@ -232,8 +233,36 @@ pub fn execute(cmd: &Command, cx: &TurnCtx) -> Result<String> {
             }
             Command::Type { target: None, text } => type_plain(text, drive, cx.target),
             Command::Press { keys } => {
-                if drive {
+                // Media and shell keys belong to Windows, not to an app window:
+                // posting them to the target does nothing, so send them for real.
+                let combo = windfall_win::shortcut::canon(keys);
+                let global = matches!(
+                    combo.as_str(),
+                    "volumeup" | "volumedown" | "volumemute" | "playpause" | "nexttrack" | "prevtrack" | "win" | "win+d" | "win+tab"
+                        | "ctrl+win+d" | "ctrl+win+left" | "ctrl+win+right" | "ctrl+win+f4" | "shift+win+s"
+                );
+                if !drive && matches!(combo.as_str(), "alt+tab" | "alt+shift+tab") {
+                    // Posted to an app it does nothing: do what it means.
+                    return switch_to("", cx.target, drive);
+                }
+                if combo == "win+tab" {
+                    return task_view(keys);
+                }
+                if drive || global {
                     input::press(keys)?;
+                    if combo.starts_with("ctrl+win+") {
+                        // Another desktop is showing: act in what is there now.
+                        crate::observe::pin(None);
+                        std::thread::sleep(Duration::from_millis(350));
+                        return Ok(match combo.as_str() {
+                            "ctrl+win+d" => "made a new desktop and switched to it",
+                            "ctrl+win+f4" => "closed this desktop; its windows moved to the one beside it",
+                            "ctrl+win+left" => "went one desktop to the left, if there is one",
+                            "ctrl+win+right" => "went one desktop to the right, if there is one",
+                            _ => "ok",
+                        }
+                        .into());
+                    }
                     Ok("ok".into())
                 } else {
                     let t = cx.target.ok_or_else(|| anyhow!("no target window"))?;
@@ -293,10 +322,21 @@ pub fn execute(cmd: &Command, cx: &TurnCtx) -> Result<String> {
                 Ok("released".into())
             }
             Command::Open { name } => {
-                let r = launch::open(name)?;
-                Ok(r)
+                let o = launch::open(name)?;
+                Ok(match o.window {
+                    Some(w) => {
+                        // Later actions go to this window, whatever floats above it.
+                        crate::observe::pin(Some(w.hwnd));
+                        format!("opened {}: window \"{}\" is showing", o.what, w.title.chars().take(60).collect::<String>())
+                    }
+                    None => format!("opened {}", o.what),
+                })
             }
             Command::Reveal { path } => launch::reveal(path),
+            Command::Attach { path } => {
+                let t = cx.target.ok_or_else(|| anyhow!("no target window"))?;
+                windfall_win::attach::attach(path, t)
+            }
             other => bail!("{} is not an action", other.verb()),
         }
     })();
@@ -309,6 +349,25 @@ pub fn execute(cmd: &Command, cx: &TurnCtx) -> Result<String> {
 /// Bring a window to the front by app or title (no keys: Background mode
 /// cannot send Alt+Tab), and keep acting in it even if a floating window
 /// such as a Meet call takes the foreground.
+/// Open Task View and see that it came. The keys toggle it, so asking twice
+/// must not close it again.
+fn task_view(keys: &[windfall_core::command::Key]) -> Result<String> {
+    let showing = || winlist::foreground().is_some_and(|w| w.class == "XamlExplorerHostIslandWindow" || w.class == "MultitaskingViewFrame");
+    crate::observe::pin(None);
+    if showing() {
+        return Ok("Task View is already showing".into());
+    }
+    input::press(keys)?;
+    let start = std::time::Instant::now();
+    while start.elapsed() < Duration::from_millis(2500) {
+        if showing() {
+            return Ok("Task View is showing every open window".into());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    bail!("Task View did not open")
+}
+
 fn switch_to(name: &str, current: Option<&WindowInfo>, drive: bool) -> Result<String> {
     let w = if name.trim().is_empty() {
         winlist::app_windows()
@@ -344,7 +403,7 @@ fn switch_to(name: &str, current: Option<&WindowInfo>, drive: bool) -> Result<St
             if winlist::foreground().is_some_and(|f| f.hwnd == w.hwnd) {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(25));
+            std::thread::sleep(Duration::from_millis(3));
         }
         activated
     };
@@ -462,13 +521,24 @@ fn type_plain(text: &str, drive: bool, target: Option<&WindowInfo>) -> Result<St
 
 /// Guide drawings (all modes may draw).
 pub fn draw(cmd: &Command, cx: &TurnCtx) -> Result<String> {
+    // A box outside the screenshot would draw nothing at all.
+    let area = |x: &i32, y: &i32, w: &i32, h: &i32| -> Result<Rect> {
+        let r = cx.map.to_screen_rect(&Rect::new(*x, *y, *w, *h));
+        if r.is_empty() {
+            bail!("out_of_frame: {x},{y} {w}x{h} is outside the {}x{} screenshot", cx.map.image_w, cx.map.image_h);
+        }
+        Ok(r)
+    };
+    // Around an element, the drawing is where the element is.
+    let mut at_point = cx.map.source.center();
     match cmd {
         Command::Point { at, label } => {
             let (x, y) = point(cx, at)?;
+            at_point = (x, y);
             overlay::show(Shape::Marker { x, y, label: label.clone(), warn: false }, Some(Duration::from_secs(12)));
         }
         Command::Box { x, y, w, h, label } => {
-            let r = cx.map.to_screen_rect(&Rect::new(*x, *y, *w, *h));
+            let r = area(x, y, w, h)?;
             overlay::show(Shape::Box { rect: r, label: label.clone() }, Some(Duration::from_secs(12)));
         }
         Command::Arrow { x1, y1, x2, y2, label } => {
@@ -492,10 +562,11 @@ pub fn draw(cmd: &Command, cx: &TurnCtx) -> Result<String> {
                     Rect::new(x - rad, y - rad, rad * 2, rad * 2)
                 }
             };
+            at_point = rect.center();
             overlay::show(Shape::Ellipse { rect, label: label.clone() }, Some(Duration::from_secs(12)));
         }
         Command::Ellipse { x, y, w, h, label } => {
-            let r = cx.map.to_screen_rect(&Rect::new(*x, *y, *w, *h));
+            let r = area(x, y, w, h)?;
             overlay::show(Shape::Ellipse { rect: r, label: label.clone() }, Some(Duration::from_secs(12)));
         }
         Command::Draw { points, label } => {
@@ -505,8 +576,11 @@ pub fn draw(cmd: &Command, cx: &TurnCtx) -> Result<String> {
                 .collect::<Result<Vec<_>>>()?;
             overlay::show(Shape::Path { points: pts, label: label.clone() }, Some(Duration::from_secs(12)));
         }
-        Command::Clear => overlay::clear(),
+        Command::Clear => {
+            overlay::clear();
+            return Ok("cleared".into());
+        }
         _ => {}
     }
-    Ok("shown".into())
+    Ok(format!("shown on display {}", windfall_win::capture::monitor_at(at_point.0, at_point.1).index))
 }

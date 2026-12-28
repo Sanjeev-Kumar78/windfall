@@ -28,29 +28,31 @@ pub fn parse(spec: &str) -> Result<(HOT_KEY_MODIFIERS, u32)> {
     }
 }
 
-/// Register hotkeys; `on_press(index)` runs on the hotkey thread. Returns the
-/// specs that failed (already taken by another app).
-pub fn register(specs: Vec<String>, on_press: impl Fn(usize) + Send + 'static) -> Vec<String> {
-    let (tx, rx) = bounded::<Vec<String>>(1);
+/// Register hotkeys; `on_press(index)` runs on the hotkey thread. Each entry
+/// lists combinations in order of preference: the first one no other app has
+/// taken is used. Returns what each entry got (None: all taken).
+pub fn register(wanted: Vec<Vec<String>>, on_press: impl Fn(usize) + Send + 'static) -> Vec<Option<String>> {
+    let n = wanted.len();
+    let (tx, rx) = bounded::<Vec<Option<String>>>(1);
     std::thread::Builder::new()
         .name("windfall-hotkeys".into())
-        .spawn(move || run(specs, on_press, tx))
+        .spawn(move || run(wanted, on_press, tx))
         .ok();
-    rx.recv_timeout(std::time::Duration::from_secs(3)).unwrap_or_default()
+    rx.recv_timeout(std::time::Duration::from_secs(3)).unwrap_or_else(|_| vec![None; n])
 }
 
-fn run(specs: Vec<String>, on_press: impl Fn(usize), tx: Sender<Vec<String>>) {
-    let mut failed = Vec::new();
-    for (i, s) in specs.iter().enumerate() {
-        let ok = match parse(s) {
-            Ok((m, vk)) => unsafe { RegisterHotKey(None, i as i32 + 1, m, vk).is_ok() },
-            Err(_) => false,
-        };
-        if !ok {
-            failed.push(s.clone());
-        }
-    }
-    let _ = tx.send(failed);
+fn run(wanted: Vec<Vec<String>>, on_press: impl Fn(usize), tx: Sender<Vec<Option<String>>>) {
+    let got = wanted
+        .iter()
+        .enumerate()
+        .map(|(i, specs)| {
+            specs
+                .iter()
+                .find(|s| parse(s).is_ok_and(|(m, vk)| unsafe { RegisterHotKey(None, i as i32 + 1, m, vk).is_ok() }))
+                .cloned()
+        })
+        .collect();
+    let _ = tx.send(got);
     let mut msg = MSG::default();
     unsafe {
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 {

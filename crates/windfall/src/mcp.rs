@@ -57,7 +57,7 @@ pub(crate) fn tools() -> Value {
             "name": "windfall_observe",
             "description": "Screenshot of the active Windows display (JPEG, downscaled) plus the front app's UI elements as `#N role \"name\" x,y` and a visual `Diff:` line. Coordinates for windfall_act refer to this screenshot. Call this before acting. screenshot=false returns the controls only (~0.2 s, no image). region=[x,y,w,h] zooms into part of the last screenshot at native resolution. delta=true returns only +/-/~ element changes and omits the JPEG if the screen is unchanged.",
             "inputSchema": {"type": "object", "properties": {
-                "monitor": {"type": "integer", "description": "Display number (1 = primary). Omit for the display with the front window."},
+                "monitor": {"type": "integer", "description": "Display number (1 = primary). Omit for the display with the window in use, which is nearly always the right one."},
                 "screenshot": {"type": "boolean", "description": "false = controls only, no new image (faster). Default true."},
                 "region": {"type": "array", "items": {"type": "integer"}, "minItems": 4, "maxItems": 4, "description": "Optional [x, y, w, h] crop inside the last screenshot for native-resolution zoom."},
                 "delta": {"type": "boolean", "description": "Return element delta only and omit JPEG when unchanged. Default false."}
@@ -66,11 +66,11 @@ pub(crate) fn tools() -> Value {
         },
         {
             "name": "windfall_act",
-            "description": "Run Windfall command lines (one per line) on this PC through its safety gate. Commands: click X Y [right|middle] [x2] | double X Y | right X Y | move X Y | drag X1 Y1 X2 Y2 | scroll X Y up|down|left|right [N] | type \"text\" | press KEY[+KEY] | press #N | type #N \"text\" | focus #N | open \"App, folder, file or URL\" | window minimize|maximize|restore|close|monitor N|snap left|right|top|bottom|center|tl|tr|bl|br (zero-hijack, works in background mode) | switch \"App or title\" (bring another open window forward and act in it; in background mode pins without stealing focus if you are working elsewhere) | reveal \"C:\\\\path\" | wait MS | point X Y \"label\" | box X Y W H \"label\" | arrow X1 Y1 X2 Y2 \"label\" | circle #N|X Y R \"label\" | ellipse X Y W H \"label\" | draw X1 Y1 X2 Y2 ... \"label\" (freehand) | clear. Shortcuts (press ctrl+s) also work in background mode without focusing the app, except win+ shortcuts. Sending, deleting, paying and credentials ask the user on screen. Returns one result per line. Batch several lines in one call to save round trips: target controls by name with `[role \"name\"]` (`press [btn \"Save\"]`, `press [* \"Rename\"]`, `type [edit \"File name\"] \"report\"`); each is found when its line runs, waiting up to 3 s for it to appear, so a batch survives menus and dialogs opening. Check results locally instead of with a screenshot: `expect title \"Lab 1\"`, `expect app \"chrome\"`, `expect [btn \"Finish\"]`, `expect gone [dlg \"Save as\"]`, `expect value [edit \"Name\"] \"report\"`, `expect changed`, `expect unchanged` (each waits up to 3 s). The first failed line stops the batch; the same call 4 times in a row is refused. Batches from different clients never interleave: one waits for the other. observe=true returns a fresh screenshot, diff line, and controls (or delta with delta=true) with the results.",
+            "description": "Run Windfall command lines (one per line) on this PC through its safety gate. Commands: click X Y [right|middle] [x2] | double X Y | right X Y | move X Y | drag X1 Y1 X2 Y2 | scroll X Y up|down|left|right [N] | type \"text\" | press KEY[+KEY] | press #N | type #N \"text\" | focus #N | open \"App, folder, file or URL\" | window minimize|maximize|restore|close|monitor N|snap left|right|top|bottom|center|tl|tr|bl|br (zero-hijack, works in background mode) | switch \"App or title\" (bring another open window forward and act in it; in background mode pins without stealing focus if you are working elsewhere) | reveal \"C:\\\\path\" | attach \"C:\\\\file\" (gives a file to the picker an upload button opened, in one batch: press [btn \"Attach\"] then attach; also attach \"latest screenshot\"; asks the user) | wait MS | point X Y \"label\" | box X Y W H \"label\" | arrow X1 Y1 X2 Y2 \"label\" | circle #N|X Y R \"label\" | ellipse X Y W H \"label\" | draw X1 Y1 X2 Y2 ... \"label\" (freehand) | clear. Shortcuts (press ctrl+s) also work in background mode without focusing the app, except win+ shortcuts. Sending, deleting, paying and credentials ask the user on screen. Everyday commands also work as plain words with no windfall_observe first, in milliseconds: scroll down, minimize, close window, next tab, volume up | volume 40 | volume mute, open Spotify, switch to Chrome, show all open apps (Task View), new desktop, next desktop, previous desktop, close desktop. Returns one result per line. Batch several lines in one call to save round trips: target controls by name with `[role \"name\"]` (`press [btn \"Save\"]`, `press [* \"Rename\"]`, `type [edit \"File name\"] \"report\"`); each is found when its line runs, waiting up to 3 s for it to appear, so a batch survives menus and dialogs opening. Check results locally instead of with a screenshot: `expect title \"Lab 1\"`, `expect app \"chrome\"`, `expect [btn \"Finish\"]`, `expect gone [dlg \"Save as\"]`, `expect value [edit \"Name\"] \"report\"`, `expect changed`, `expect unchanged` (each waits up to 3 s). The first failed line stops the batch; the same call 4 times in a row is refused. Batches from different clients never interleave: one waits for the other. observe=true returns a fresh screenshot, diff line, and controls (or delta with delta=true) with the results.",
             "inputSchema": {"type": "object", "properties": {
                 "lines": {"type": "string"},
                 "observe": {"type": "boolean", "description": "Return a fresh screenshot and controls after the lines run. Default false."},
-                "monitor": {"type": "integer", "description": "Display number (1 = primary) when observe=true. Defaults to the acted-on display for window minimize, or the front window's display."},
+                "monitor": {"type": "integer", "description": "Display number (1 = primary) that the X Y of drawings (point, box, arrow, circle, draw) are on, and that observe=true pictures. Omit for the display in the last screenshot."},
                 "delta": {"type": "boolean", "description": "With observe=true, return element delta only and omit JPEG if unchanged. Default false."}
             }, "required": ["lines"], "additionalProperties": false},
             "annotations": {"title": "Act on Windows", "readOnlyHint": false, "destructiveHint": true, "openWorldHint": true}
@@ -125,6 +125,19 @@ const MAX_REPEATS: u32 = 3;
 
 /// At most this many acting calls per minute: a runaway client loop stops itself.
 const ACTS_PER_MINUTE: usize = 40;
+
+/// The display a client names: a number, "2", or "front"/nothing for the one
+/// with the window in use. An error for a display this PC does not have.
+fn display_arg(v: &Value) -> Result<Option<u32>, String> {
+    let n = match v {
+        Value::Null => return Ok(None),
+        Value::String(s) if matches!(s.trim().to_ascii_lowercase().as_str(), "" | "front" | "auto") => return Ok(None),
+        Value::String(s) => s.trim().parse::<u64>().ok(),
+        v => v.as_u64(),
+    };
+    let n = n.filter(|n| *n >= 1).and_then(|n| u32::try_from(n).ok()).ok_or("monitor must be a display number, 1 or more")?;
+    windfall_agent::observe::find_display(&windfall_win::capture::monitors(), n).map(|m| Some(m.index)).map_err(|e| e.to_string())
+}
 
 impl Server {
     fn text(s: impl Into<String>) -> Value {
@@ -182,7 +195,13 @@ impl Server {
                 }
             }
             let err = result.get("isError").and_then(Value::as_bool).unwrap_or(false);
-            let _ = writeln!(f, "{}", json!({"t": chrono_now(), "client": self.client, "tool": name, "args": a, "error": err, "ms": ms}));
+            let mut row = json!({"t": chrono_now(), "client": self.client, "tool": name, "args": a, "error": err, "ms": ms});
+            if err {
+                // Why it failed, without quoted text (names, typed words).
+                let text = result["content"].as_array().and_then(|c| c.iter().find_map(|p| p["text"].as_str())).unwrap_or("");
+                row["why"] = json!(windfall_agent::runlog::why(text));
+            }
+            let _ = writeln!(f, "{row}");
         }
     }
 
@@ -312,21 +331,15 @@ impl Server {
                         None => return Self::error("no app window is in front"),
                     }
                 };
-                match windfall_agent::knowledge::explore(&target, deep, &|p| { let _ = writeln!(std::io::stderr(), "explore: {p}"); }) {
-                    Ok(map) => {
-                        let _ = map.save();
-                        Self::text(format!("Learned {} controls in {}.\n{}", map.count(), map.exe, map.summary(3000)))
-                    }
+                match windfall_agent::knowledge::learn(&target, deep, &|p| { let _ = writeln!(std::io::stderr(), "explore: {p}"); }) {
+                    Ok((map, report)) => Self::text(format!("{report}\n{}", map.summary("", 3000))),
                     Err(e) => Self::error(e.to_string()),
                 }
             }
             "windfall_observe" => {
-                let monitor = match args.get("monitor") {
-                    None | Some(Value::Null) => None,
-                    Some(v) => match v.as_u64() {
-                        Some(m) if m >= 1 => Some(m as u32),
-                        _ => return Self::error("monitor must be an integer >= 1"),
-                    },
+                let monitor = match display_arg(&args["monitor"]) {
+                    Ok(m) => m,
+                    Err(e) => return Self::error(e),
                 };
                 let region = match args.get("region") {
                     None | Some(Value::Null) => None,
@@ -372,12 +385,9 @@ impl Server {
                 if lines.trim().is_empty() {
                     return Self::error("lines must not be empty");
                 }
-                let explicit_monitor = match args.get("monitor") {
-                    None | Some(Value::Null) => None,
-                    Some(v) => match v.as_u64() {
-                        Some(m) if m >= 1 => Some(m as u32),
-                        _ => return Self::error("monitor must be an integer >= 1"),
-                    },
+                let explicit_monitor = match display_arg(&args["monitor"]) {
+                    Ok(m) => m,
+                    Err(e) => return Self::error(e),
                 };
                 let prev_monitor = self.agent.last.as_ref().map(|l| l.monitor);
                 let non_empty: Vec<&str> = lines.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
@@ -386,6 +396,16 @@ impl Server {
                         let lo = l.to_ascii_lowercase();
                         lo.starts_with("switch ") || lo.starts_with("open ")
                     });
+                // A drawing for another display than the last picture: its X Y are
+                // on that display (they used to land on the pictured one).
+                let draws = non_empty.iter().any(|l| {
+                    windfall_core::parse_line(l).is_some_and(|c| c.is_guide() && !matches!(c, windfall_core::command::Command::Clear))
+                });
+                if let Some(m) = explicit_monitor.filter(|m| draws && prev_monitor != Some(*m)) {
+                    if let Err(e) = self.agent.aim_at(Some(m)) {
+                        return Self::error(e.to_string());
+                    }
+                }
                 let last_waited = non_empty.last().is_some_and(|l| {
                     let lo = l.to_ascii_lowercase();
                     lo.starts_with("wait ") || lo.starts_with("expect ")
@@ -405,7 +425,7 @@ impl Server {
                     // so keep the cached mapping for instant back-to-back annotations.
                     let only_overlay_or_wait = non_empty.iter().all(|l| {
                         windfall_core::parse_line(l).is_some_and(|c| {
-                            c.is_guide() || matches!(c, windfall_core::command::Command::Wait { .. })
+                            c.is_guide() || matches!(c, windfall_core::command::Command::Wait { .. } | windfall_core::command::Command::Monitor { .. })
                         })
                     });
                     if !only_overlay_or_wait {
@@ -982,6 +1002,16 @@ mod more_tests {
         assert!(const_time_eq(b"secret1234567890", b"secret1234567890"));
         assert!(!const_time_eq(b"secret1234567890", b"secret1234567891"));
         assert!(!const_time_eq(b"short", b"longer"));
+    }
+
+    #[test]
+    fn displays_by_number_or_front() {
+        assert_eq!(display_arg(&Value::Null), Ok(None));
+        assert_eq!(display_arg(&json!("front")), Ok(None));
+        assert_eq!(display_arg(&json!("1")), Ok(Some(1)));
+        assert_eq!(display_arg(&json!(1)), Ok(Some(1)));
+        assert!(display_arg(&json!(0)).is_err() && display_arg(&json!("left")).is_err());
+        assert!(display_arg(&json!(99)).unwrap_err().contains("no display 99"));
     }
 
     #[test]

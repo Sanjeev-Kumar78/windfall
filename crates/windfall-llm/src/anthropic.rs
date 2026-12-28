@@ -9,6 +9,7 @@ use anyhow::{bail, Result};
 use serde_json::{json, Value};
 use windfall_core::prompt::{Role, TurnRequest};
 
+#[derive(Clone)]
 pub struct Anthropic {
     base: String,
     key: String,
@@ -79,6 +80,10 @@ impl Anthropic {
 }
 
 impl Planner for Anthropic {
+    fn duplicate(&self) -> Option<Box<dyn Planner>> {
+        Some(Box::new(self.clone()))
+    }
+
     fn name(&self) -> String {
         format!("anthropic:{}", self.model)
     }

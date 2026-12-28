@@ -203,6 +203,7 @@ windfall demo
 | `windfall learned --forget` | Deletes all learned data. |
 | `windfall decide-stats` | Shows Gemini Decision accuracy and latency. |
 | `windfall decide-check "open a new tab"` | Tests Gemini Decision on the front window. |
+| `windfall speed` | Times each part of a planner turn; `-p gemini:gemini-3.5-flash-lite` times another model. Sends a drawn test picture, not your screen. |
 | `windfall models gemini` | Lists models available for your saved API key. |
 | `windfall key set NAME` / `windfall key delete NAME` | Stores or deletes a key in Windows Credential Manager. |
 | `windfall config` | Prints the config file path and contents. |

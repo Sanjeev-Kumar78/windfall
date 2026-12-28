@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windfall_core::command::Command;
-use windfall_core::instant::match_instant;
+use windfall_core::instant::{match_instant, named_press};
 use windfall_core::prompt::{self, Observation, PastTurn, TurnInput, TurnRequest};
 use windfall_core::safety::{Gate, GateContext, Verdict};
 use windfall_core::{elements, parse_line, Config, Element, LineSplitter, Mapping, Mode, Rect};
@@ -178,7 +178,11 @@ impl Agent {
                     .map_err(|e| anyhow::anyhow!("{e}"))?;
                 Some(Rect::new(x1.min(x2), y1.min(y2), (x2 - x1).abs() + 1, (y2 - y1).abs() + 1))
             }
-            (Some(_), None) => bail!("observe the display first before passing region"),
+            // An action cleared the last picture: the same display is still meant.
+            (Some(r), None) => {
+                self.aim_at(monitor)?;
+                self.last.as_ref().map(|l| l.mapping.to_screen_rect(&r)).filter(|r| !r.is_empty())
+            }
             (None, _) => None,
         };
         let target_mon = monitor.or_else(|| region_img.and_then(|_| self.last.as_ref().map(|l| l.monitor)));
@@ -214,7 +218,27 @@ impl Agent {
         Ok((jpeg, text))
     }
 
+    /// X Y in the next lines are on display `n` (None: the one with the target
+    /// window), at the size a screenshot of it has. Known controls keep their
+    /// places: those are in screen pixels.
+    pub fn aim_at(&mut self, n: Option<u32>) -> Result<()> {
+        let mut look = self.quick_look()?;
+        if let Some(n) = n {
+            let m = observe::find_display(&windfall_win::capture::monitors(), n)?;
+            look.mapping = Mapping::fit(m.rect, self.opts(None, None).max_long_edge);
+            look.monitor = n;
+            overlay::set_display(m.rect);
+        }
+        if let Some(old) = self.last.take() {
+            look.elements = old.elements;
+            look.target = old.target;
+        }
+        self.last = Some(look);
+        Ok(())
+    }
+
     fn remember(&mut self, s: &Snapshot) {
+        overlay::set_display(s.monitor.rect);
         self.last = Some(LastObs {
             mapping: s.mapping,
             elements: s.elements.clone(),
@@ -229,9 +253,21 @@ impl Agent {
         let (app, title) = s.target.as_ref().map(|t| (t.exe.clone(), elements::sanitize(&t.title, 80))).unwrap_or_default();
         let zoom = if s.region.is_some() { " (zoomed region)" } else { "" };
         let mut out = format!(
-            "Front: {app} \"{title}\". Display {} of {}, screenshot {}x{}{zoom}. Mode: {}.\n",
-            s.monitor.index, s.monitors, s.mapping.image_w, s.mapping.image_h, self.mode
+            "Front: {app} \"{title}\". {}, screenshot {}x{}{zoom}. Mode: {}.\n",
+            observe::display_words(&windfall_win::capture::monitors(), s.monitor.index), s.mapping.image_w, s.mapping.image_h, self.mode
         );
+        // Asked for one display while the user works on another: say so.
+        if let Some(t) = observe::target_window() {
+            let (x, y) = t.rect.center();
+            let at = windfall_win::capture::monitor_at(x, y).index;
+            if at != s.monitor.index && !windfall_win::winlist::is_minimized(&t) {
+                out.push_str(&format!(
+                    "Note: the window in use, {} \"{}\", is on display {at}, not in this picture; observe display {at} to see it or draw on it.\n",
+                    t.exe,
+                    elements::sanitize(&t.title, 60)
+                ));
+            }
+        }
         if let Some(d) = diff {
             if d.changed_cells == 0 {
                 out.push_str("Diff: unchanged (0.0%).\n");
@@ -290,6 +326,21 @@ impl Agent {
 
     /// Gate + confirm + execute one command. Returns the result line for the model.
     fn run_command(&mut self, cmd: &Command, ctx: &TurnCtx, ui: &dyn Ui, log: &mut runlog::RunLog) -> String {
+        // "latest screenshot" becomes a real path first, so that is what the
+        // user is asked about and what is attached.
+        let resolved = match cmd {
+            Command::Attach { path } => match windfall_win::attach::resolve(path) {
+                Ok(p) => Some(Command::Attach { path: p.display().to_string() }),
+                Err(e) => {
+                    let r = format!("fail {cmd}: {e}");
+                    ui.event(Event::Line { line: cmd.to_string(), verdict: "allow".into() });
+                    ui.event(Event::Result { line: cmd.to_string(), result: r.clone() });
+                    return r;
+                }
+            },
+            _ => None,
+        };
+        let cmd = resolved.as_ref().unwrap_or(cmd);
         let line = cmd.to_string();
         let mut verdict = self.gate_check(cmd, ctx.elements, ctx.target);
         // Pixel clicks: refuse blind clicks inside capture-excluded overlays
@@ -416,12 +467,23 @@ impl Agent {
         if self.mode == Mode::Drive {
             hooks::set_watch(true);
         }
+        let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("//")).collect();
+        // Only built-in commands ("scroll down", "window minimize"): no screenshot.
+        if let Some(cmds) = lines.iter().map(|l| built_in(l)).collect::<Option<Vec<_>>>().filter(|c| !c.is_empty() && self.mode != Mode::Guide) {
+            let mut log = runlog::RunLog::open("act");
+            let cmds = cmds.concat();
+            let mut out = self.run_instant(&cmds, ui, &mut log);
+            if out.len() < cmds.len() {
+                out.push(format!("skipped the {} later lines: they assumed this one worked", cmds.len() - out.len()));
+            }
+            self.last = None;
+            return out;
+        }
         if self.last.is_none() {
             if let Err(e) = self.observe_now(None) {
                 return vec![format!("fail observe: {e}")];
             }
         }
-        let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("//")).collect();
         let mut out = Vec::new();
         if lock.waited > Duration::from_millis(300) {
             out.push(format!("ok waited {:.1} s for another client to finish acting", lock.waited.as_secs_f32()));
@@ -472,6 +534,29 @@ impl Agent {
                 raw.to_string()
             };
             let Some(cmd) = parse_line(&line) else { continue };
+            if let Command::Monitor { index } = cmd {
+                match self.aim_at(Some(index)) {
+                    Ok(()) => {
+                        out.push(format!("ok monitor {index} (X Y in later lines are on display {index})"));
+                        continue;
+                    }
+                    Err(e) => {
+                        out.push(format!("fail {line}: {e}"));
+                        break;
+                    }
+                }
+            }
+            if let (Command::Unknown { .. }, Some(cmds)) = (&cmd, match_instant(&line, (640, 360)).filter(|_| self.mode != Mode::Guide)) {
+                // A plain phrase in the middle of a batch.
+                let res = self.run_instant(&cmds, ui, &mut log);
+                let failed = res.iter().any(|r| !r.starts_with("ok"));
+                out.extend(res);
+                if failed {
+                    break;
+                }
+                let _ = self.refresh_elements();
+                continue;
+            }
             let r = self.run_cmds_log(std::slice::from_ref(&cmd), ui, &mut log).pop().unwrap_or_default();
             let failed = !r.starts_with("ok");
             out.push(r);
@@ -605,7 +690,7 @@ impl Agent {
         loop {
             self.refresh_elements()?;
             let els = self.last.as_ref().map(|l| l.elements.clone()).unwrap_or_default();
-            if let Some(l) = learn::bind_names(line, &|role, name| find_named(&els, role, name)) {
+            if let Some(l) = learn::bind_names(line, &|role, name| find_to_act(&els, role, name)) {
                 return Ok(l);
             }
             if start.elapsed() >= wait {
@@ -673,9 +758,10 @@ impl Agent {
                     return Err((k, first.chars().take(120).collect()));
                 }
                 if opens_app {
-                    app_checked = false;
+                    // The step opened the app itself and saw its window.
+                    app_checked = true;
                 }
-                let pause = if matches!(cmd, Command::Open { .. } | Command::Reveal { .. }) { 1500 } else { 350 };
+                let pause = if matches!(cmd, Command::Open { .. } | Command::Reveal { .. }) { 700 } else { 350 };
                 std::thread::sleep(Duration::from_millis(pause));
             }
             Ok(start.elapsed().as_secs_f32())
@@ -756,6 +842,78 @@ impl Agent {
         out
     }
 
+    /// The target window and coordinate map without a screenshot (~1 ms), for
+    /// commands that need no look at the screen. `last` is not touched.
+    fn quick_look(&self) -> Result<LastObs> {
+        if windfall_win::desktop::secure_desktop_active() || windfall_win::winlist::foreground().is_some_and(|w| w.exe.eq_ignore_ascii_case("lockapp.exe")) {
+            bail!("secure_desktop: the PC is locked or Windows is showing a secure prompt");
+        }
+        let target = observe::target_window();
+        let monitor = match &target {
+            Some(t) => {
+                let (x, y) = t.rect.center();
+                windfall_win::capture::monitor_at(x, y)
+            }
+            None => windfall_win::capture::monitor_at(0, 0),
+        };
+        overlay::set_display(monitor.rect);
+        let mapping = Mapping::fit(monitor.rect, self.opts(None, None).max_long_edge);
+        Ok(LastObs { mapping, elements: Vec::new(), target, monitor: monitor.index, region: None, grid: [0; windfall_win::capture::GRID_LEN] })
+    }
+
+    /// Run built-in commands: no model and no screenshot. The window is looked
+    /// up again for each one, so "minimize chrome" acts on Chrome. Every
+    /// command still passes the safety gate. Stops at the first failure.
+    fn run_instant(&mut self, cmds: &[Command], ui: &dyn Ui, log: &mut runlog::RunLog) -> Vec<String> {
+        let mut out = Vec::new();
+        for cmd in cmds {
+            if hooks::stop_requested() || self.cancel.load(Ordering::SeqCst) {
+                out.push("stopped by the user".into());
+                break;
+            }
+            let look = match self.quick_look() {
+                Ok(l) => l,
+                Err(e) => {
+                    out.push(format!("fail {cmd}: {e}"));
+                    break;
+                }
+            };
+            // Scroll the middle of the window, not of the screen.
+            let cmd = match (cmd, &look.target) {
+                (Command::Scroll { dir, notches, .. }, Some(t)) => {
+                    let (x, y) = look.mapping.to_image_rect(&t.rect).center();
+                    Command::Scroll {
+                        x: x.clamp(0, look.mapping.image_w as i32 - 1),
+                        y: y.clamp(0, look.mapping.image_h as i32 - 1),
+                        dir: *dir,
+                        notches: *notches,
+                    }
+                }
+                (c, _) => c.clone(),
+            };
+            let ctx = TurnCtx { mode: self.mode, map: &look.mapping, elements: &look.elements, target: look.target.as_ref() };
+            let r = self.run_command(&cmd, &ctx, ui, log);
+            let failed = !r.starts_with("ok");
+            out.push(r);
+            if failed {
+                break;
+            }
+        }
+        input::release_all();
+        out
+    }
+
+    /// "click Save": press the one control with exactly that name, without a
+    /// model. None when nothing, or more than one thing, has the name.
+    fn press_by_name(&mut self, name: &str, ui: &dyn Ui) -> Option<String> {
+        let mut look = self.quick_look().ok()?;
+        look.elements = uia::snapshot(look.target.as_ref()?.hwnd, self.cfg.vision.max_elements).ok()?;
+        let id = only_named(&look.elements, name)?;
+        let ctx = TurnCtx { mode: self.mode, map: &look.mapping, elements: &look.elements, target: look.target.as_ref() };
+        let mut log = runlog::RunLog::open("act");
+        Some(self.run_command(&Command::PressElement { id }, &ctx, ui, &mut log))
+    }
+
     /// Run a task end to end.
     pub fn run_task(&mut self, task: &str, ui: &dyn Ui) -> Outcome {
         // Never call hooks::reset() here: callers must reset only on explicit user action.
@@ -781,7 +939,7 @@ impl Agent {
 
         // Teaching: "remember …", "from now on …", "always/never …".
         if let Some((text, here)) = learn::parse_teaching(task) {
-            let app = if here { self.last.as_ref().and_then(|l| l.target.as_ref()).map(|t| t.exe.clone()).unwrap_or_default() } else { String::new() };
+            let app = if here { self.last.as_ref().and_then(|l| l.target.clone()).or_else(observe::target_window).map(|t| t.exe).unwrap_or_default() } else { String::new() };
             match learn::add_lesson(&text, &app, "you") {
                 Ok(l) => {
                     outcome.done = true;
@@ -793,35 +951,41 @@ impl Agent {
             return outcome;
         }
 
-        // Instant commands: no model, no tokens.
-        let centre = self.last.as_ref().map(|l| (l.mapping.image_w as i32 / 2, l.mapping.image_h as i32 / 2)).unwrap_or((640, 360));
+        // Built-in commands: no model, no tokens, no screenshot.
+        let asked = Instant::now();
         let instant = if matches!(task.to_lowercase().as_str(), "again" | "repeat" | "a little more" | "more") {
             self.last_instant.as_ref().filter(|(_, t)| t.elapsed() < Duration::from_secs(15)).map(|(c, _)| c.clone())
         } else {
-            match_instant(task, centre)
+            match_instant(task, (640, 360))
         };
         if let Some(cmds) = instant.filter(|_| self.mode != Mode::Guide) {
-            ui.event(Event::Status("Instant command (no model)".into()));
-            if let Err(e) = self.observe_now(None) {
-                ui.event(Event::Error(e.to_string()));
+            let mut log = runlog::RunLog::open("act");
+            let res = self.run_instant(&cmds, ui, &mut log);
+            // The screen changed: numbered elements from before no longer hold.
+            self.last = None;
+            let failed = res.iter().any(|r| !r.starts_with("ok"));
+            // An app or window that is not there by that name may still be
+            // something the model can find; anything else is a real answer.
+            let not_found = failed && self.planner.is_some() && res.last().is_some_and(|r| r.starts_with("fail open") || r.starts_with("fail switch"));
+            if !not_found {
+                self.last_instant = Some((cmds, Instant::now()));
+                outcome.done = !failed;
+                outcome.summary = format!("{} · {} ms, no model", res.iter().map(|r| in_words(r)).collect::<Vec<_>>().join("; "), asked.elapsed().as_millis());
+                ui.event(if failed { Event::Error(outcome.summary.clone()) } else { Event::Done(outcome.summary.clone()) });
                 return outcome;
             }
-            // Re-centre scrolls on the real screenshot.
-            let (w, h) = self.last.as_ref().map(|l| (l.mapping.image_w as i32, l.mapping.image_h as i32)).unwrap_or((1280, 720));
-            let cmds: Vec<Command> = cmds
-                .into_iter()
-                .map(|c| match c {
-                    Command::Scroll { dir, notches, .. } => Command::Scroll { x: w / 2, y: h / 2, dir, notches },
-                    c => c,
-                })
-                .collect();
-            let res = self.run_cmds(&cmds, ui);
-            self.last_instant = Some((cmds, Instant::now()));
-            let failed = res.iter().any(|r| !r.starts_with("ok"));
-            outcome.done = !failed;
-            outcome.summary = res.join("; ");
-            ui.event(if failed { Event::Error(outcome.summary.clone()) } else { Event::Done(outcome.summary.clone()) });
-            return outcome;
+            ui.event(Event::Status("Not found by that name; asking the model".into()));
+        } else if let Some(name) = named_press(task).filter(|_| self.mode.acts()) {
+            if let Some(r) = self.press_by_name(&name, ui) {
+                self.last = None;
+                outcome.done = r.starts_with("ok");
+                // A press that did not work is worth the model's look; a refusal is final.
+                if outcome.done || !r.starts_with("fail") || self.planner.is_none() {
+                    outcome.summary = format!("{} · {} ms, no model", in_words(&r), asked.elapsed().as_millis());
+                    ui.event(if outcome.done { Event::Done(outcome.summary.clone()) } else { Event::Error(outcome.summary.clone()) });
+                    return outcome;
+                }
+            }
         }
 
         let resuming = matches!(task.to_ascii_lowercase().as_str(), "resume" | "continue")
@@ -891,10 +1055,8 @@ impl Agent {
         let mut maps: HashMap<String, Option<String>> = HashMap::new();
         let mut monitor: Option<u32> = None;
         let mut inspect: Option<Rect> = None;
-        let mut prev_hash: Option<u64> = None;
-        let mut unchanged_streak = 0u32;
         let mut prev_state: Option<(String, String, usize, String)> = None;
-        let mut recent_actions: std::collections::VecDeque<String> = std::collections::VecDeque::new();
+        let mut recent_actions: std::collections::VecDeque<(String, u64)> = std::collections::VecDeque::new();
         let mut repeats: HashMap<(String, u64), u32> = HashMap::new();
         let mut empty_turns = 0;
         let (mut total_in, mut total_out, mut total_cached) = (0u64, 0u64, 0u64);
@@ -940,11 +1102,6 @@ impl Agent {
                     break;
                 }
             };
-            let hash_same = self.cfg.vision.skip_unchanged && region.is_none() && prev_hash == Some(snap.frame_hash) && turn > 1;
-            unchanged_streak = if hash_same { unchanged_streak + 1 } else { 0 };
-            // Never blind the model for more than one consecutive unchanged turn.
-            let unchanged = hash_same && unchanged_streak <= 1;
-            prev_hash = Some(snap.frame_hash);
             let target = snap.target.clone();
             let now_app = target.as_ref().map(|t| t.exe.clone()).unwrap_or_else(|| "desktop".into());
             let now_title = target.as_ref().map(|t| elements::sanitize(&t.title, 80)).unwrap_or_default();
@@ -974,7 +1131,7 @@ impl Agent {
                     recipe_app = t.exe.clone();
                 }
                 let budget = (self.cfg.agent.context_tokens as usize / 8).clamp(300, 1600);
-                if let Some(m) = maps.entry(t.exe.clone()).or_insert_with(|| knowledge::AppMap::load(&t.exe).map(|m| m.summary(budget))) {
+                if let Some(m) = maps.entry(t.exe.clone()).or_insert_with(|| knowledge::AppMap::load(&t.exe).map(|m| m.summary(task, budget))) {
                     app_notes.push(m.clone());
                 }
             }
@@ -990,10 +1147,11 @@ impl Agent {
             let obs = Observation {
                 app: target.as_ref().map(|t| t.exe.clone()).unwrap_or_else(|| "desktop".into()),
                 title: target.as_ref().map(|t| elements::sanitize(&t.title, 80)).unwrap_or_default(),
-                display: format!("Display {} of {}, screenshot {}x{}.", snap.monitor.index, snap.monitors, snap.mapping.image_w, snap.mapping.image_h),
+                display: format!("{}, screenshot {}x{}.", observe::display_words(&windfall_win::capture::monitors(), snap.monitor.index), snap.mapping.image_w, snap.mapping.image_h),
                 elements: table,
-                image: if unchanged { None } else { Some(snap.image.clone()) },
-                unchanged,
+                // Always: history is text only, so without it the model is blind.
+                image: Some(snap.image.clone()),
+                unchanged: false,
                 inspect: region.is_some(),
                 notice: snap.uia_error.as_ref().map(|e| format!("element list unavailable ({e})")),
                 windows: elements::sanitize(&observe::other_windows(target.as_ref(), 8), 600),
@@ -1016,7 +1174,7 @@ impl Agent {
             // ---- fast decision (Gemini Decision 2): one forward pass, ~150 ms.
             let choices = decision_choices(&snap.elements);
             let decider = self.decider.clone().filter(|_| self.mode.acts() && !choices.is_empty());
-            let jpeg = if unchanged { None } else { Some(snap.image.jpeg.clone()) };
+            let jpeg = Some(snap.image.jpeg.clone());
             if let Some(d) = decider.as_ref().filter(|d| d.mode == "on" && decided_streak < 6) {
                 match d.decide(task, &obs.elements, jpeg.as_deref(), &choices) {
                     Ok(dec) => {
@@ -1051,10 +1209,18 @@ impl Agent {
                 }
             }
             decided_streak = 0;
-            // Shadow mode: decide in parallel with the planner, only to measure.
-            let shadow = decider.filter(|d| d.mode == "shadow").map(|d| {
+            // Shadow mode only measures: once per task (it uses the same quota as
+            // the planner) and on its own thread, which nothing waits for.
+            let shadow = decider.filter(|d| d.mode == "shadow" && turn == 1).map(|d| {
                 let (task, screen, choices) = (task.to_string(), obs.elements.clone(), choices.clone());
-                std::thread::spawn(move || d.decide(&task, &screen, jpeg.as_deref(), &choices).ok())
+                let (tx, rx) = unbounded::<(Option<u32>, bool)>();
+                std::thread::spawn(move || {
+                    let dec = d.decide(&task, &screen, jpeg.as_deref(), &choices);
+                    if let (Ok(dec), Ok((first, done))) = (dec, rx.recv()) {
+                        windfall_llm::decision::log_shadow(&dec, first, done);
+                    }
+                });
+                tx
             });
 
             // ---- plan (streamed on its own thread) and execute line by line
@@ -1062,12 +1228,17 @@ impl Agent {
             overlay::status(Some("Thinking"));
             let (tx, rx) = unbounded::<String>();
             let cancel = self.cancel.clone();
+            // Set when the rest of the answer would be thrown away anyway.
+            let enough = Arc::new(AtomicBool::new(false));
+            let enough_seen = enough.clone();
             let mut planner = self.planner.take().expect("planner");
             let mut plan_text = String::new();
             let mut results: Vec<String> = Vec::new();
             let mut finished: Option<String> = None;
             let mut acted = 0usize;
+            let mut this_turn: std::collections::HashSet<String> = Default::default();
             let mut cut_off = false;
+            let mut other_display = false;
             let mapping = snap.mapping;
             let els = snap.elements.clone();
             let (plan_result, planner_back) = std::thread::scope(|s| {
@@ -1079,7 +1250,7 @@ impl Agent {
                                 return false;
                             }
                         }
-                        !cancel.load(Ordering::SeqCst) && !hooks::stop_requested()
+                        !cancel.load(Ordering::SeqCst) && !hooks::stop_requested() && !enough_seen.load(Ordering::SeqCst)
                     });
                     if let Some(l) = splitter.finish() {
                         let _ = tx.send(l);
@@ -1090,6 +1261,7 @@ impl Agent {
                 for raw in rx.iter() {
                     let Some(cmd) = parse_line(&raw) else { continue };
                     if finished.is_some() || cut_off {
+                        enough.store(true, Ordering::SeqCst);
                         continue; // drain
                     }
                     if hooks::stop_requested() || hooks::takeover() {
@@ -1126,8 +1298,16 @@ impl Agent {
                             }
                         }
                         Command::Monitor { index } => {
-                            monitor = Some(*index);
-                            results.push(format!("ok monitor {index} (next screenshot)"));
+                            // Later lines would still use this picture's coordinates: look first.
+                            match observe::find_display(&windfall_win::capture::monitors(), *index) {
+                                Ok(_) => {
+                                    monitor = Some(*index);
+                                    other_display = *index != snap.monitor.index;
+                                    results.push(format!("ok monitor {index} (this is its screenshot)"));
+                                    cut_off = other_display;
+                                }
+                                Err(e) => results.push(format!("fail monitor {index}: {e}")),
+                            }
                         }
                         Command::Inspect { x, y, w, h } => {
                             inspect = Some(mapping.to_screen_rect(&Rect::new(*x, *y, *w, *h)));
@@ -1141,20 +1321,25 @@ impl Agent {
                                 results.push(format!("skipped: at most {} actions per turn", self.cfg.agent.max_lines_per_turn));
                                 continue;
                             }
-                            let key = (c.to_string(), snap.frame_hash);
-                            let n = repeats.entry(key).or_insert(0);
-                            *n += 1;
+                            // Count each command once per turn: `press tab` three times
+                            // in one plan is a plan, not a loop.
+                            let first_this_turn = this_turn.insert(c.to_string());
+                            let n = repeats.entry((c.to_string(), snap.frame_hash)).or_insert(0);
+                            if first_this_turn {
+                                *n += 1;
+                            }
                             if *n >= 3 {
                                 cut_off = true;
                                 results.push(format!("skipped {c}: same action on the same screen 3 times; try something else"));
                                 continue;
                             }
-                            let cstr = c.to_string();
-                            recent_actions.push_back(cstr.clone());
+                            if first_this_turn {
+                                recent_actions.push_back((c.to_string(), snap.frame_hash));
+                            }
                             if recent_actions.len() > 8 {
                                 recent_actions.pop_front();
                             }
-                            if recent_actions.len() >= 4 {
+                            if first_this_turn && recent_actions.len() >= 4 {
                                 let len = recent_actions.len();
                                 let (a1, b1, a2, b2) = (
                                     &recent_actions[len - 4],
@@ -1164,7 +1349,7 @@ impl Agent {
                                 );
                                 if a1 == a2 && b1 == b2 && a1 != b1 {
                                     cut_off = true;
-                                    results.push(format!("skipped {c}: alternating loop detected ({a1} <-> {b1}); try a different approach"));
+                                    results.push(format!("skipped {c}: alternating loop detected ({} <-> {}); try a different approach", a1.0, b1.0));
                                     continue;
                                 }
                             }
@@ -1185,6 +1370,8 @@ impl Agent {
                             }
                             let switched = !failed && matches!(c, Command::Switch { .. } | Command::Open { .. } | Command::Reveal { .. } | Command::Window { .. });
                             if switched {
+                                // Follow the window to whichever display it is on.
+                                monitor = None;
                                 pending_fail = None;
                             }
                             results.push(r);
@@ -1202,15 +1389,13 @@ impl Agent {
                 }
                 handle.join().expect("planner thread")
             });
-            if let Some(h) = shadow {
-                if let Ok(Some(dec)) = h.join() {
-                    let first = plan_text.lines().find_map(|l| match parse_line(l) {
-                        Some(Command::PressElement { id }) | Some(Command::Click { at: windfall_core::Target::Element(id), .. }) => Some(Some(id)),
-                        Some(c) if c.acts() => Some(None),
-                        _ => None,
-                    });
-                    windfall_llm::decision::log_shadow(&dec, first.flatten(), finished.is_some());
-                }
+            if let Some(tx) = shadow {
+                let first = plan_text.lines().find_map(|l| match parse_line(l) {
+                    Some(Command::PressElement { id }) | Some(Command::Click { at: windfall_core::Target::Element(id), .. }) => Some(Some(id)),
+                    Some(c) if c.acts() => Some(None),
+                    _ => None,
+                });
+                let _ = tx.send((first.flatten(), finished.is_some()));
             }
             let mut planner_back = planner_back;
             if let Some(n) = planner_back.take_notice() {
@@ -1254,7 +1439,9 @@ impl Agent {
             if let Some(summary) = finished {
                 outcome.done = true;
                 outcome.summary = if summary.is_empty() { "Done.".into() } else { summary };
-                if self.mode.acts() && self.mode != Mode::Guide {
+                // The scripted demo model does not do the task it is given.
+                let scripted = self.planner_name().is_some_and(|n| n.starts_with("fake"));
+                if self.mode.acts() && self.mode != Mode::Guide && !scripted {
                     let _ = knowledge::save_recipe_timed(task, &recipe_app, &steps, started.elapsed().as_secs_f32());
                 }
                 ui.event(Event::Done(outcome.summary.clone()));
@@ -1270,7 +1457,7 @@ impl Agent {
             }
             // Only count valid non-empty actionable/answer lines toward stopping Guide mode.
             let has_guide_draw = plan_text.lines().filter_map(parse_line).any(|c| c.is_guide() || matches!(c, Command::Say { .. } | Command::Answer { .. }));
-            if self.mode == Mode::Guide && acted == 0 && has_guide_draw && inspect.is_none() {
+            if self.mode == Mode::Guide && acted == 0 && has_guide_draw && inspect.is_none() && !other_display {
                 outcome.done = true;
                 ui.event(Event::Done("Shown.".into()));
                 break;
@@ -1321,6 +1508,41 @@ impl Agent {
     }
 }
 
+/// A result line for people: `ok open "x" (opened X)` → "Opened X".
+fn in_words(r: &str) -> String {
+    let body = match r.strip_prefix("ok ") {
+        // The note is the last bracket group; without one, the command itself.
+        Some(rest) => match rest.find(" (").filter(|_| rest.ends_with(')')) {
+            Some(i) => rest[i + 2..rest.len() - 1].to_string(),
+            None => rest.to_string(),
+        },
+        None => match r.strip_prefix("fail ").and_then(|f| f.split_once(": ")) {
+            Some((_, why)) => why.to_string(),
+            None => r.to_string(),
+        },
+    };
+    let mut c = body.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod words_tests {
+    use super::{built_in, in_words};
+
+    #[test]
+    fn results_read_like_sentences() {
+        assert_eq!(in_words("ok open \"calc\" (opened Calculator: window \"Calculator\" is showing)"), "Opened Calculator: window \"Calculator\" is showing");
+        assert_eq!(in_words("ok press ctrl+t"), "Press ctrl+t");
+        assert_eq!(in_words("fail open \"zz\": could not find an app"), "Could not find an app");
+    }
+
+    #[test]
+    fn plain_lines_need_no_look_but_coordinates_do() {
+        assert!(built_in("open notepad please").is_some() && built_in("scroll down").is_some());
+        assert!(built_in("scroll 100 200 down 3").is_none() && built_in("type #3 \"x\"").is_none() && built_in("click 5 5").is_none());
+    }
+}
+
 fn sanitize_note(s: &str) -> String {
     elements::sanitize(s, 300)
 }
@@ -1335,6 +1557,19 @@ fn parse_lesson_line(l: &str) -> Option<String> {
 
 #[cfg(test)]
 mod learn_tests {
+    use windfall_core::Element;
+
+    #[test]
+    fn names_as_models_write_them() {
+        let el = |id, role: &str, name: &str| Element { id, role: role.into(), name: name.into(), enabled: true, ..Default::default() };
+        let els = vec![el(1, "btn", "Don’t save"), el(2, "tab", "Springfield, Illinois Weather"), el(3, "btn", "Save"), el(4, "link", "Home"), el(5, "tab", "Home")];
+        assert_eq!(super::find_to_act(&els, "btn", "Don't Save"), Some(1));
+        assert_eq!(super::find_to_act(&els, "tab", "Springfield, Ill…"), Some(2));
+        assert_eq!(super::find_to_act(&els, "item", "springfield, illinois weather"), Some(2), "a tab called an item");
+        assert_eq!(super::find_to_act(&els, "btn", "Home"), None, "two of them: do not guess");
+        assert_eq!(super::find_named(&els, "dlg", "Save"), None, "checks stay strict");
+    }
+
     #[test]
     fn lesson_lines() {
         assert_eq!(super::parse_lesson_line("lesson \"Use the View tab\"").as_deref(), Some("Use the View tab"));
@@ -1361,16 +1596,63 @@ fn names_target(line: &str) -> bool {
 /// The control a client names: exact name first, then ignoring case, then a
 /// prefix, then a part. `*` matches any role. Password fields are never bound.
 fn find_named(els: &[Element], role: &str, name: &str) -> Option<u32> {
-    let want = name.trim().to_lowercase();
+    let want = plain(name);
+    // A name cut short in a list ("Springfield, Ill…") means "starts with".
+    let want = want.trim_end_matches(['…', '.']).trim_end().to_string();
     if want.is_empty() {
         return None;
     }
     let pool: Vec<&Element> = els.iter().filter(|e| !e.password && (role == "*" || e.role == role)).collect();
-    let pick = |f: &dyn Fn(&str) -> bool| pool.iter().filter(|e| f(&e.name.trim().to_lowercase())).min_by_key(|e| !e.enabled).map(|e| e.id);
-    pick(&|n| n == name.trim())
-        .or_else(|| pick(&|n| n == want))
+    let pick = |f: &dyn Fn(&str) -> bool| pool.iter().filter(|e| f(plain(&e.name).trim_end_matches('.'))).min_by_key(|e| !e.enabled).map(|e| e.id);
+    pick(&|n| n == want)
         .or_else(|| pick(&|n| n.starts_with(&want)))
         .or_else(|| pick(&|n| n.contains(&want)))
+}
+
+/// For acting: like `find_named`, but when nothing of that kind has the name,
+/// the only control of another kind with exactly that name will do (models
+/// call a tab an item, a button a link).
+fn find_to_act(els: &[Element], role: &str, name: &str) -> Option<u32> {
+    find_named(els, role, name).or_else(|| {
+        let want = plain(name);
+        let mut hits = els.iter().filter(|e| !e.password && e.enabled && !matches!(e.role.as_str(), "text" | "img" | "pane" | "group" | "doc") && plain(&e.name) == want);
+        let first = hits.next()?;
+        hits.next().is_none().then_some(first.id)
+    })
+}
+
+/// A name for comparing: lower case, straight quotes, single spaces. Apps
+/// write "Don’t save"; models write "Don't Save".
+fn plain(s: &str) -> String {
+    let s: String = s.chars().map(|c| match c {
+        '\u{2018}' | '\u{2019}' => '\'',
+        '\u{201c}' | '\u{201d}' => '"',
+        '\u{a0}' => ' ',
+        c => c,
+    }).collect();
+    s.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The single pressable control with exactly this name (ignoring case).
+fn only_named(els: &[Element], name: &str) -> Option<u32> {
+    let want = name.trim().to_lowercase();
+    let mut hits = els.iter().filter(|e| {
+        !e.password && e.enabled && matches!(e.role.as_str(), "btn" | "link" | "tab" | "mi" | "chk" | "radio" | "item") && e.name.trim().to_lowercase() == want
+    });
+    let first = hits.next()?;
+    hits.next().is_none().then_some(first.id)
+}
+
+/// A batch line that needs no look at the screen: a plain phrase ("scroll
+/// down", "mute") or a command without coordinates or elements.
+fn built_in(line: &str) -> Option<Vec<Command>> {
+    let cmds = windfall_core::instant::plain_or_line(line, (640, 360))?;
+    // A command line with coordinates or elements refers to the last look.
+    let needs_look = matches!(parse_line(line), Some(Command::Scroll { .. } | Command::Type { .. }));
+    let ok = |c: &Command| {
+        matches!(c, Command::Window { .. } | Command::Switch { .. } | Command::Volume { .. } | Command::Open { .. } | Command::Press { .. } | Command::Scroll { .. } | Command::Type { target: None, .. })
+    };
+    (!needs_look && cmds.iter().all(ok)).then_some(cmds)
 }
 
 /// Compact semantic diff of UIA elements between two observations.

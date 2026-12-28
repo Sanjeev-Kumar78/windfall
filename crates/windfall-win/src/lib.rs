@@ -4,6 +4,7 @@
 #![cfg(windows)]
 #![allow(clippy::missing_safety_doc, non_upper_case_globals)]
 
+pub mod attach;
 pub mod background;
 pub mod capture;
 pub mod clipboard;
@@ -22,6 +23,7 @@ pub mod overlay;
 pub mod shortcut;
 pub mod speech;
 pub mod uia;
+pub mod volume;
 pub mod winlist;
 
 pub use capture::{monitors, Frame, Monitor};

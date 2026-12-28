@@ -207,6 +207,32 @@ pub fn app_windows() -> Vec<WindowInfo> {
         .collect()
 }
 
+unsafe extern "system" fn enum_other_desktops(hwnd: HWND, data: LPARAM) -> BOOL {
+    let list = &mut *(data.0 as *mut Vec<HWND>);
+    let mut v: u32 = 0;
+    let ok = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut v as *mut _ as *mut _, 4).is_ok();
+    // 2 = DWM_CLOAKED_SHELL: hidden because it lives on another virtual desktop.
+    if ok && v == 2 && IsWindowVisible(hwnd).as_bool() {
+        list.push(hwnd);
+    }
+    true.into()
+}
+
+/// App windows on other virtual desktops. Activating one makes Windows switch
+/// to its desktop. Store apps are left out: a suspended one looks the same.
+pub fn other_desktop_windows() -> Vec<WindowInfo> {
+    let mut hwnds: Vec<HWND> = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(enum_other_desktops), LPARAM(&mut hwnds as *mut _ as isize));
+    }
+    hwnds
+        .into_iter()
+        .filter(|h| unsafe { GetWindowLongW(*h, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 == 0 })
+        .filter_map(info)
+        .filter(|w| !w.is_windfall() && !w.title.is_empty() && w.class != "ApplicationFrameWindow" && w.class != "Windows.UI.Core.CoreWindow" && w.class != "Progman")
+        .collect()
+}
+
 /// Does the window still exist?
 pub fn alive(h: isize) -> bool {
     unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(HWND(h as *mut _))).as_bool() }
@@ -242,14 +268,17 @@ pub fn find_window(name: &str) -> Option<WindowInfo> {
     if n.is_empty() {
         return None;
     }
-    if let Some(w) = find_window_exact(&n) {
-        return Some(w);
-    }
-    let parts: Vec<&str> = n.split(" - ").collect();
-    (1..parts.len()).find_map(|i| find_window_exact(&parts[i..].join(" - ")))
+    let here = app_windows();
+    let look = |pool: &[WindowInfo]| {
+        find_window_exact(&n, pool).or_else(|| {
+            let parts: Vec<&str> = n.split(" - ").collect();
+            (1..parts.len()).find_map(|i| find_window_exact(&parts[i..].join(" - "), pool))
+        })
+    };
+    look(&here).or_else(|| look(&other_desktop_windows()))
 }
 
-fn find_window_exact(n: &str) -> Option<WindowInfo> {
+fn find_window_exact(n: &str, pool: &[WindowInfo]) -> Option<WindowInfo> {
     let n = n.to_string();
     let alias = match n.as_str() {
         "edge" | "microsoft edge" => "msedge",
@@ -265,7 +294,7 @@ fn find_window_exact(n: &str) -> Option<WindowInfo> {
     };
     let words: Vec<&str> = n.split_whitespace().collect();
     let mut best: Option<(i32, WindowInfo)> = None;
-    for w in app_windows() {
+    for w in pool.iter().cloned() {
         let title = norm_title(&w.title);
         let stem = w.exe.trim_end_matches(".exe");
         let mut score = if title == n {
@@ -497,6 +526,60 @@ pub fn focus_own(title: &str) {
     }
 }
 
+/// Holds the "a panel is running" mark while the panel lives.
+pub struct PanelGuard(HANDLE);
+
+impl Drop for PanelGuard {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
+/// Claim the one panel of this Windows session; None when another has it.
+pub fn claim_panel() -> Option<PanelGuard> {
+    use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+    use windows::Win32::System::Threading::CreateMutexW;
+    unsafe {
+        let h = CreateMutexW(None, false, windows::core::w!("Local\\WindfallPanel")).ok()?;
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            let _ = CloseHandle(h);
+            return None;
+        }
+        Some(PanelGuard(h))
+    }
+}
+
+unsafe extern "system" fn enum_every(hwnd: HWND, data: LPARAM) -> BOOL {
+    (*(data.0 as *mut Vec<HWND>)).push(hwnd);
+    true.into()
+}
+
+/// Bring the running panel (another process) to the front, waiting up to
+/// `wait` for one that is still starting.
+pub fn show_other_panel(title: &str, wait: std::time::Duration) -> bool {
+    let start = std::time::Instant::now();
+    loop {
+        let mut hwnds: Vec<HWND> = Vec::new();
+        unsafe {
+            let _ = EnumWindows(Some(enum_every), LPARAM(&mut hwnds as *mut _ as isize));
+        }
+        let panel = hwnds
+            .into_iter()
+            .filter(|h| unsafe { IsWindowVisible(*h).as_bool() })
+            .filter_map(info)
+            .find(|w| w.title == title && !w.is_own() && w.exe.starts_with("windfall"));
+        if let Some(w) = panel {
+            return activate(w.handle());
+        }
+        if start.elapsed() >= wait {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
 fn snap_rect(work: Rect, cur: Rect, side: &str, resizable: bool) -> anyhow::Result<(i32, i32, i32, i32)> {
     if !resizable {
         let (x, y) = match side {
@@ -667,7 +750,7 @@ pub fn set_window_state(h: isize, action: &str) -> anyhow::Result<String> {
                 if ok || start.elapsed() >= std::time::Duration::from_millis(250) {
                     break;
                 }
-                std::thread::sleep(std::time::Duration::from_millis(25));
+                std::thread::sleep(std::time::Duration::from_millis(2));
             }
         }
         if !ok {

@@ -203,7 +203,7 @@ impl App {
         ui.horizontal(|ui| {
             let save = egui::Button::new(RichText::new("Save").color(egui::Color32::BLACK)).fill(ACCENT).corner_radius(6);
             if ui.add(save).clicked() {
-                self.save_settings();
+                self.save_settings(&ctx);
             }
             if ui.button("Cancel").clicked() {
                 self.sp = Panel::from_config(&self.cfg);
@@ -215,7 +215,9 @@ impl App {
         });
     }
 
-    fn save_settings(&mut self) {
+    fn save_settings(&mut self, ctx: &egui::Context) {
+        let level = if self.sp.draft.panel_on_top { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal };
+        ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(level));
         let mut next = self.sp.draft.clone();
         next.provider = self.sp.spec();
         let mut fb = Vec::new();
@@ -227,7 +229,8 @@ impl App {
         if !next.allow_drive && self.mode == Mode::Drive {
             self.mode = Mode::Background;
         }
-        next.mode = self.mode;
+        // Trying Preview or Guide does not change the mode Windfall starts in.
+        next.mode = if self.cfg.mode == Mode::Drive && !next.allow_drive { Mode::Background } else { self.cfg.mode };
         self.cfg = next;
         match self.cfg.save() {
             Ok(()) => self.status = format!("Saved · model {}", self.cfg.provider),
@@ -278,7 +281,7 @@ impl App {
                             Ok(()) => {
                                 self.status = format!("{env} saved");
                                 self.sp.rotate_key = false;
-        self.sp.rotate_gemini_key = false;
+                                self.sp.rotate_gemini_key = false;
                                 self.sp.refresh_keys();
                                 self.sp.models.remove(&vendor);
                                 self.sp.loading.remove(&vendor);
@@ -290,7 +293,7 @@ impl App {
                     }
                     if key_saved && ui.button("Cancel").clicked() {
                         self.sp.rotate_key = false;
-        self.sp.rotate_gemini_key = false;
+                        self.sp.rotate_gemini_key = false;
                         self.sp.key_input.clear();
                     }
                 });
@@ -372,10 +375,10 @@ impl App {
             });
         }
 
-        section(ui, "Gemini Live & Gemini Decision API");
+        section(ui, "Gemini Live voice");
         frame().show(ui, |ui| {
             if !self.sp.has_key("gemini") || self.sp.rotate_gemini_key {
-                ui.label(RichText::new("Save a Gemini API key here to use Gemini Live voice and Gemini Decision 2 directly in the GUI (works with any main model).").size(12.0).color(MUTED));
+                ui.label(RichText::new("Live needs a Gemini key, whichever main model you use.").size(12.0).color(MUTED));
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut self.sp.gemini_key_input).password(true).hint_text("Paste GEMINI_API_KEY").desired_width(ui.available_width() - 150.0));
                     if ui.button("Save key").clicked() && !self.sp.gemini_key_input.trim().is_empty() {
@@ -417,7 +420,7 @@ impl App {
                 if !self.sp.models.contains_key("gemini-live") && !self.sp.loading.contains("gemini-live") {
                     self.load_models(ctx, "gemini-live");
                 }
-                ui.label(RichText::new("Gemini Live voice model (used by the Live button):").size(12.0).color(MUTED));
+                ui.label(RichText::new("Voice model for the Live button").size(12.0).color(MUTED));
                 match self.sp.models.get("gemini-live").cloned() {
                     Some(Ok(list)) if !list.is_empty() => {
                         egui::ComboBox::from_id_salt("live-pick").selected_text(self.sp.draft.live_model.clone()).width(ui.available_width() - 4.0).show_ui(ui, |ui| {
@@ -451,19 +454,6 @@ impl App {
                         });
                     }
                 }
-                ui.add_space(6.0);
-                ui.label(RichText::new("Gemini Decision model (fast control selection):").size(12.0).color(MUTED));
-                ui.horizontal(|ui| {
-                    ui.text_edit_singleline(&mut self.sp.draft.decide.model);
-                    let mut m = match self.sp.draft.decide.mode.as_str() {
-                        "on" => 2,
-                        "off" => 0,
-                        _ => 1,
-                    };
-                    if segmented(ui, &mut m, &[(0, "Off"), (1, "Shadow"), (2, "On")]) {
-                        self.sp.draft.decide.mode = ["off", "shadow", "on"][m].to_string();
-                    }
-                });
             }
         });
 
@@ -474,7 +464,7 @@ impl App {
                     .size(12.0)
                     .color(MUTED),
             );
-            ui.checkbox(&mut self.sp.auto_fallback, "Automatic: Claude if its key is saved, then Ollama if it is running");
+            ui.checkbox(&mut self.sp.auto_fallback, "Automatic: Gemini Flash-Lite (with a Gemini model), Claude if its key is saved, then Ollama if it is running");
             let mut remove = None;
             let mut swap = None;
             let n = self.sp.fallbacks.len();
@@ -541,7 +531,7 @@ impl App {
                 self.sp.model.clear();
                 self.sp.key_input.clear();
                 self.sp.rotate_key = false;
-        self.sp.rotate_gemini_key = false;
+                self.sp.rotate_gemini_key = false;
                 if !cloud || saved {
                     self.load_models(ctx, id);
                 }
@@ -558,6 +548,7 @@ impl App {
             ui.checkbox(&mut self.sp.draft.allow_drive, "Allow Drive mode (real mouse and keyboard)");
             ui.checkbox(&mut self.sp.draft.safety.confirm_all, "Ask before every action");
             ui.checkbox(&mut self.sp.draft.agent.speak_replies, "Speak replies aloud");
+            ui.checkbox(&mut self.sp.draft.panel_on_top, "Keep this panel above other windows");
         });
         section(ui, "Vision and Grounding");
         frame().show(ui, |ui| {
@@ -645,7 +636,7 @@ impl App {
             for r in self.sp.recipes_cache.iter().rev().take(20) {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(&r.task);
-                    ui.label(RichText::new(format!("{} · {} steps · {} runs", r.app, r.steps.len(), r.wins)).size(12.0).color(MUTED));
+                    ui.label(RichText::new(format!("{} · {} steps · {} runs", if r.app.is_empty() { "any app" } else { &r.app }, r.steps.len(), r.wins)).size(12.0).color(MUTED));
                     if r.losses >= 2 {
                         ui.label(RichText::new("hint only").size(11.0).color(ERR));
                     }

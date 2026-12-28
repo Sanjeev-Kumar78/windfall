@@ -191,6 +191,42 @@ pub fn other_windows(target: Option<&WindowInfo>, max: usize) -> String {
     out.join("; ")
 }
 
+/// Display `n`, or an error that says which displays there are.
+pub fn find_display(all: &[capture::Monitor], n: u32) -> Result<capture::Monitor> {
+    match all.iter().copied().find(|m| m.index == n) {
+        Some(m) => Ok(m),
+        None if all.len() == 1 => bail!("there is no display {n}; this PC has one display"),
+        None => bail!("there is no display {n}; this PC has displays 1 to {}", all.len()),
+    }
+}
+
+/// "Display 1 of 2 (display 2 is on its left)": which display a picture shows
+/// and where the others are. Just "Display 1 of 1" with a single one.
+pub fn display_words(all: &[capture::Monitor], shown: u32) -> String {
+    let mut s = format!("Display {shown} of {}", all.len());
+    let Some(me) = all.iter().find(|m| m.index == shown) else { return s };
+    let (mx, my) = me.rect.center();
+    let others: Vec<String> = all
+        .iter()
+        .filter(|m| m.index != shown)
+        .map(|m| {
+            let (x, y) = m.rect.center();
+            let side = if (x - mx).abs() >= (y - my).abs() {
+                if x < mx { "on its left" } else { "on its right" }
+            } else if y < my {
+                "above it"
+            } else {
+                "below it"
+            };
+            format!("display {} is {side}", m.index)
+        })
+        .collect();
+    if !others.is_empty() {
+        s.push_str(&format!(" ({})", others.join(", ")));
+    }
+    s
+}
+
 pub struct ObserveOpts {
     pub monitor: Option<u32>,
     pub region: Option<Rect>,
@@ -227,7 +263,7 @@ pub fn observe(opts: &ObserveOpts) -> Result<Snapshot> {
     let fg_target = target_window();
     let monitors = capture::monitors();
     let monitor = match opts.monitor {
-        Some(n) => monitors.iter().copied().find(|m| m.index == n).unwrap_or(monitors[0]),
+        Some(n) => find_display(&monitors, n)?,
         None => match &fg_target {
             Some(t) => {
                 let (cx, cy) = t.rect.center();
