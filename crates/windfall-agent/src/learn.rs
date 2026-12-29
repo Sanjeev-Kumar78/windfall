@@ -196,6 +196,10 @@ pub fn failure_lesson(app: &str, failed: &str, why: &str, worked: &str) -> Optio
     if failed == worked || why.contains("denied") || why.contains("user") {
         return None;
     }
+    // A mistake in the command, or a control that had moved, says nothing about the app.
+    if ["a shortcut needs", "unknown", "expected ", "out_of_frame", "stale_target"].iter().any(|w| why.contains(w)) {
+        return None;
+    }
     let why: String = why.split(':').next_back().unwrap_or(why).trim().chars().take(70).collect();
     let text = if verb(failed) == verb(worked) {
         format!("In {app}, `{failed}` did not work ({why}); `{worked}` did.")
@@ -330,6 +334,8 @@ mod tests {
         assert!(l.contains("did not work") && l.contains("Save as"), "{l}");
         assert!(failure_lesson("x", "click 10 10", "failed: nothing there", "press ctrl+s").unwrap().contains("instead of"));
         assert!(failure_lesson("x", "press #1", "denied by user", "press #2").is_none());
+        assert!(failure_lesson("code.exe", "press ctrl", "fail press: a shortcut needs a key besides ctrl/alt/shift", "click #2").is_none());
+        assert!(failure_lesson("code.exe", "click #113", "fail click: stale_target: #113 is gone", "press ctrl+c").is_none());
     }
 
     #[test]

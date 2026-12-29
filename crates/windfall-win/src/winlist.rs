@@ -400,8 +400,10 @@ pub fn last_input() -> u32 {
 }
 
 fn find_window_exact(n: &str, pool: &[WindowInfo]) -> Vec<WindowInfo> {
+    // "code.exe" is how lists name the app; "setup.exe - Notepad" is a title.
+    let app = n.strip_suffix(".exe").unwrap_or(n);
     let n = n.to_string();
-    let alias = match n.as_str() {
+    let alias = match app {
         "edge" | "microsoft edge" => "msedge",
         "chrome" | "google chrome" => "chrome",
         "explorer" | "file explorer" | "files" => "explorer",
@@ -422,7 +424,7 @@ fn find_window_exact(n: &str, pool: &[WindowInfo]) -> Vec<WindowInfo> {
             100
         } else if title.contains(&n) {
             80
-        } else if stem == alias || stem == n {
+        } else if stem == alias || stem == app {
             60
         } else if !words.is_empty() && words.iter().all(|x| title.contains(x)) {
             50
@@ -782,6 +784,7 @@ mod tests {
         // A title that names one of them is not ambiguous.
         assert_eq!(ids(&find_window_exact("todo.txt", &pool)), [13]);
         assert_eq!(find_window_exact("notepad", &pool).len(), 3);
+        assert_eq!(find_window_exact("notepad.exe", &pool).len(), 3);
     }
 
     #[test]

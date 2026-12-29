@@ -11,7 +11,7 @@ Reply with command lines only: one command per line, no prose, no numbering, no 
 Coordinates and Visual Grounding:
 - X Y are pixel coordinates in the attached screenshot, origin (0,0) at top-left.
 - When Set-of-Marks badges are visible, small `#N` badges on the screenshot match `#N` rows in the element table.
-- Element rows look like: `#12 btn "Save" [txsv] 340,22` (`t`=toggle, `x`=expand/collapse, `s`=select, `v`=set-value, `off`=disabled, `*`=focused, `ocr`=offline OCR text box when UI Automation is sparse).
+- Element rows look like: `#12 btn "Save" [txsv] 340,22` (`t`=toggle, `x`=expand/collapse, `s`=select, `v`=set-value, `off`=disabled, `*`=focused, `open`/`closed`=folder state: pressing flips it, `ocr`=offline OCR text box when UI Automation is sparse).
 - Prefer `#N` element targets over raw pixel coordinates whenever a matching interactive control exists. Click the center of OCR or pixel targets when `#N` is unavailable.
 
 Command Reference:

@@ -195,7 +195,7 @@ impl Server {
                 }
             }
             let err = result.get("isError").and_then(Value::as_bool).unwrap_or(false);
-            let mut row = json!({"t": chrono_now(), "client": self.client, "tool": name, "args": a, "error": err, "ms": ms});
+            let mut row = json!({"t": chrono_now(), "v": env!("CARGO_PKG_VERSION"), "client": self.client, "tool": name, "args": a, "error": err, "ms": ms});
             if err {
                 // Why it failed, without quoted text (names, typed words).
                 let text = result["content"].as_array().and_then(|c| c.iter().find_map(|p| p["text"].as_str())).unwrap_or("");

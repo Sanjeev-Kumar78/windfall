@@ -104,7 +104,7 @@ fn press_on(h: HWND, keys: &[Key]) -> Result<()> {
             bail!("stopped by the user (Esc twice)");
         }
         let Some((v, ext, _)) = vk(k.as_str()) else { bail!("unknown key {k}") };
-        let mut l = 1isize;
+        let mut l = 1isize | crate::keys::scan_bits(v.0);
         if ext {
             l |= 1 << 24;
         }

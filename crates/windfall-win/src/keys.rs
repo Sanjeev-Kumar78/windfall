@@ -2,6 +2,13 @@
 
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
+/// The key's scan code, placed for a key message. Chromium apps such as VS Code
+/// match shortcuts by the physical key and ignore messages without it.
+pub fn scan_bits(vk: u16) -> isize {
+    let s = unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) };
+    ((s & 0xff) as isize) << 16
+}
+
 /// (vk, extended, needs_shift) for a canonical key name.
 /// Characters are resolved through the current keyboard layout.
 pub fn vk(name: &str) -> Option<(VIRTUAL_KEY, bool, bool)> {
