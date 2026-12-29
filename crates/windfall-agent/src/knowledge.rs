@@ -613,6 +613,9 @@ pub fn save_recipe_timed(task: &str, app: &str, steps: &[String], secs: f32) -> 
     }) {
         return Ok(());
     }
+    if confused(steps) {
+        return Ok(());
+    }
     let when = chrono::Local::now().format("%Y-%m-%d").to_string();
     let mut all = recipes();
     // A task that opens its own app works whatever is in front, so its wins
@@ -649,11 +652,20 @@ fn opens_first(steps: &[String]) -> bool {
     })
 }
 
+/// The same folder, check box or menu pressed twice in a row: it was opened
+/// and shut again, so these steps are not a way to do the task.
+fn confused(steps: &[String]) -> bool {
+    let flips = |s: &str| ["[node ", "[chk ", "[mi ", "[combo "].iter().any(|r| s.contains(r));
+    steps.windows(2).any(|w| w[0] == w[1] && flips(&w[0]))
+}
+
+/// Confused ones saved by earlier versions are left out, and go with the next save.
 pub fn recipes() -> Vec<Recipe> {
     std::fs::read_to_string(recipes_path())
         .unwrap_or_default()
         .lines()
         .filter_map(|l| serde_json::from_str(l).ok())
+        .filter(|r: &Recipe| !confused(&r.steps))
         .collect()
 }
 
@@ -693,6 +705,14 @@ pub fn recipe_hint(r: &Recipe) -> String {
 mod tests {
     use super::*;
     use windfall_core::Rect;
+
+    #[test]
+    fn flipping_a_folder_is_not_a_way_to_do_it() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert!(confused(&s(&["press [node \"src\"]", "press [node \"src\"]"])));
+        assert!(!confused(&s(&["press [node \"web\"]", "press [node \"src\"]"])));
+        assert!(!confused(&s(&["press down", "press down", "click [btn \"+\"]", "click [btn \"+\"]"])));
+    }
 
     fn el(id: u32, role: &str, name: &str) -> Element {
         Element {

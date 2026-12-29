@@ -155,6 +155,15 @@ fn menu(top: HWND, combo: &str) -> Result<Option<String>> {
     }
 }
 
+/// Route 4 for Chromium apps (VS Code, browsers): they ignore posted shortcuts.
+/// The caller has just brought the window forward, so real keys reach it; they
+/// are sent only while it is confirmed to be in front.
+fn real_keys(top: HWND, keys: &[Key]) -> Option<Result<String>> {
+    let ours = || crate::winlist::foreground().is_some_and(|f| crate::winlist::belongs(f.hwnd, top.0 as isize));
+    let fits = class_of(top).starts_with("Chrome_WidgetWin") && !has(keys, "win") && keys.iter().any(|k| !k.is_modifier()) && ours();
+    fits.then(|| crate::input::press(keys).map(|_| "ok".to_string()))
+}
+
 /// Route 4: post the keys while the target thread sees the modifiers held.
 fn keystate(focus: HWND, keys: &[Key]) -> Result<String> {
     if crate::winlist::is_hung(focus) {
@@ -233,7 +242,7 @@ fn keystate(focus: HWND, keys: &[Key]) -> Result<String> {
         let _ = SetKeyboardState(&st);
         // With alt (and without ctrl) Windows sends system keys, flagged with bit 29.
         let (down, up, ctx) = if alt && !ctrl { (WM_SYSKEYDOWN, WM_SYSKEYUP, 1isize << 29) } else { (WM_KEYDOWN, WM_KEYUP, 0) };
-        let post = |m: u32, v: u16, l: isize| PostMessageW(Some(focus), m, WPARAM(v as usize), LPARAM(l)).is_ok();
+        let post = |m: u32, v: u16, l: isize| PostMessageW(Some(focus), m, WPARAM(v as usize), LPARAM(l | crate::keys::scan_bits(v))).is_ok();
         let mut ok = true;
         for v in &mods {
             ok &= post(down, v.0, 1 | ctx);
@@ -283,6 +292,9 @@ pub fn press(top: HWND, focus: HWND, keys: &[Key]) -> Result<String> {
         Ok(Some(r)) => return Ok(r),
         Ok(None) => {}
         Err(e) => return Err(e),
+    }
+    if let Some(r) = real_keys(top, keys) {
+        return r;
     }
     keystate(focus, keys)
 }

@@ -60,6 +60,7 @@ impl Key {
             "prtsc" | "printscr" | "print" => "printscreen",
             "plus" | "+" => "=",
             "minus" => "-",
+            "backtick" | "backquote" | "grave" | "tilde" => "`",
             other => other,
         };
         if Self::is_known(canon) {
@@ -408,7 +409,14 @@ fn clean(line: &str) -> Option<&str> {
             s = r.trim_start();
         }
     }
-    let s = s.trim_matches('`').trim();
+    // Quotes come in pairs. A lone one at the end may be the key: "press ctrl+`".
+    while s.len() > 2 && s.starts_with('`') && s.ends_with('`') {
+        s = s[1..s.len() - 1].trim();
+    }
+    s = s.trim_start_matches('`').trim_start();
+    if !(s.ends_with("+`") || s.ends_with(" `")) {
+        s = s.trim_end_matches('`').trim_end();
+    }
     if s.is_empty() || s.starts_with("//") || s.starts_with("# ") || s.starts_with("##") {
         return None;
     }
@@ -952,6 +960,11 @@ mod tests {
             assert_eq!(p(&p(line).to_string()), p(line), "round trip {line}");
         }
         assert!(parse_line("```").is_none());
+        // The backtick key itself (VS Code's terminal), bare or in quotes.
+        for s in ["press ctrl+`", "`press ctrl+``", "press ctrl+backtick", "- press ctrl+`"] {
+            assert_eq!(p(s).to_string(), "press ctrl+`", "{s}");
+        }
+        assert_eq!(p("click 5 6`").to_string(), "click 5 6");
         assert!(parse_line("   ").is_none());
         assert!(matches!(p("Sure! I will click it."), Command::Unknown { .. }));
     }

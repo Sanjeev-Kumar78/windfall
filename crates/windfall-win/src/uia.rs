@@ -200,6 +200,7 @@ unsafe fn init() -> Result<State> {
         UIA_IsValuePatternAvailablePropertyId,
         UIA_IsTogglePatternAvailablePropertyId,
         UIA_IsExpandCollapsePatternAvailablePropertyId,
+        UIA_ExpandCollapseExpandCollapseStatePropertyId,
         UIA_IsSelectionItemPatternAvailablePropertyId,
         UIA_IsKeyboardFocusablePropertyId,
     ] {
@@ -406,6 +407,15 @@ unsafe fn snapshot_impl(st: &mut State, hwnd: HWND, max: usize) -> Result<Vec<El
         ] {
             if cached_bool(&e, pid) {
                 patterns.push(label.to_string());
+            }
+        }
+        // Without this the model cannot tell an open folder from a closed one.
+        if patterns.iter().any(|p| p == "expand") {
+            let state = e.GetCachedPropertyValue(UIA_ExpandCollapseExpandCollapseStatePropertyId).ok().and_then(|v: VARIANT| i32::try_from(&v).ok());
+            match state.map(ExpandCollapseState) {
+                Some(ExpandCollapseState_Expanded | ExpandCollapseState_PartiallyExpanded) => patterns.push("open".into()),
+                Some(ExpandCollapseState_Collapsed) => patterns.push("closed".into()),
+                _ => {}
             }
         }
         let focusable = cached_bool(&e, UIA_IsKeyboardFocusablePropertyId);
@@ -697,7 +707,19 @@ unsafe fn act_impl(st: &State, id: u32, action: Action, text: &str) -> Result<St
         }
         Action::Press => {
             if let Ok(p) = e.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) {
-                return invoke(&p);
+                let r = invoke(&p)?;
+                // Say what a folder or section did, so it is not pressed again.
+                if let Some(was) = seen.is_open() {
+                    let folder = e.GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(UIA_ExpandCollapsePatternId);
+                    for _ in 0..8 {
+                        let now = folder.as_ref().ok().and_then(|f| f.CurrentExpandCollapseState().ok()).map(|s| s == ExpandCollapseState_Expanded);
+                        if let Some(now) = now.filter(|n| *n != was) {
+                            return Ok(format!("{r}: now {}", if now { "open" } else { "closed" }));
+                        }
+                        std::thread::sleep(Duration::from_millis(40));
+                    }
+                }
+                return Ok(r);
             }
             if let Ok(p) = e.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId) {
                 p.Toggle()?;
@@ -708,13 +730,29 @@ unsafe fn act_impl(st: &State, id: u32, action: Action, text: &str) -> Result<St
                 return Ok("selected".into());
             }
             if let Ok(p) = e.GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(UIA_ExpandCollapsePatternId) {
-                let state = p.CurrentExpandCollapseState()?;
-                if state == ExpandCollapseState_Expanded {
-                    p.Collapse()?;
-                    return Ok("collapsed".into());
+                let open = |p: &IUIAutomationExpandCollapsePattern| p.CurrentExpandCollapseState().map(|s| s == ExpandCollapseState_Expanded);
+                let was = open(&p)?;
+                if was { p.Collapse()? } else { p.Expand()? };
+                let flipped = |p: &IUIAutomationExpandCollapsePattern| {
+                    (0..10).any(|_| {
+                        std::thread::sleep(Duration::from_millis(40));
+                        open(p).map_or(true, |now| now != was)
+                    })
+                };
+                let said = if was { "collapsed" } else { "expanded" };
+                if flipped(&p) || seen.role != "node" {
+                    return Ok(said.into());
                 }
-                p.Expand()?;
-                return Ok("expanded".into());
+                // Part of a row (VS Code shows "src/app" as one): the row takes the press.
+                let (x, y) = seen.rect.center();
+                let row = st.last.iter().find(|(o, _)| o.role == "node" && o.id != id && o.rect.contains(x, y) && o.patterns.iter().any(|p| p == "select"));
+                if let Some((_, row)) = row {
+                    row.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId)?.Select()?;
+                    if flipped(&p) {
+                        return Ok(format!("{said} (its row)"));
+                    }
+                }
+                bail!("nothing changed: it is still {}", if was { "open" } else { "closed" });
             }
             if let Ok(p) = e.GetCurrentPatternAs::<IUIAutomationLegacyIAccessiblePattern>(UIA_LegacyIAccessiblePatternId) {
                 if p.DoDefaultAction().is_ok() {

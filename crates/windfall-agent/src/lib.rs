@@ -1774,7 +1774,7 @@ fn elements_delta(prev: &[Element], curr: &[Element], map: &Mapping, max: usize)
                 let pr = map.to_image_rect(&p.rect);
                 let moved = (cx - pr.center().0).abs() > 24 || (cy - pr.center().1).abs() > 24;
                 let val_chg = p.value != c.value;
-                let state_chg = p.enabled != c.enabled || p.focused != c.focused;
+                let state_chg = p.enabled != c.enabled || p.focused != c.focused || p.is_open() != c.is_open();
                 if moved || val_chg || state_chg {
                     let mut s = format!("~ #{} {} \"{}\"", c.id, c.role, cname);
                     let sensitive = c.password || windfall_core::safety::is_sensitive_field(&c.name);
@@ -1784,6 +1784,7 @@ fn elements_delta(prev: &[Element], curr: &[Element], map: &Mapping, max: usize)
                         }
                     }
                     s.push_str(&format!(" {cx},{cy}"));
+                    s.push_str(c.open_word());
                     if !c.enabled {
                         s.push_str(" off");
                     }
@@ -1793,7 +1794,7 @@ fn elements_delta(prev: &[Element], curr: &[Element], map: &Mapping, max: usize)
                     lines.push(s);
                 }
             }
-            None => lines.push(format!("+ #{} {} \"{}\" {cx},{cy}", c.id, c.role, cname)),
+            None => lines.push(format!("+ #{} {} \"{}\" {cx},{cy}{}", c.id, c.role, cname, c.open_word())),
         }
     }
     for (i, p) in prev.iter().enumerate() {

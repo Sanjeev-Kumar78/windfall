@@ -387,7 +387,7 @@ git push origin v1.0.0
 
 ## Known limits
 
-- **Automated tests:** 132 passing unit and integration tests (plus 2 opt-in ignored live tests).
+- **Automated tests:** 133 passing unit and integration tests (plus 2 opt-in ignored live tests).
 - **Own request model:** It handles one command or a few simple steps, in English and Hindi. It does not see the screen. Tasks that need the screen go to your main model.
 - **Tasks run one at a time:** Windfall does not run several tasks at once.
 - **Background focus:** Some apps, such as browsers, need the keyboard focus for a moment before keys work. Windfall gives it back, but it can miss a few of your keystrokes.
