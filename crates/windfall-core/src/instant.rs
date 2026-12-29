@@ -197,14 +197,23 @@ fn desktop_keys(c: &str) -> Option<&'static str> {
 pub fn plain_or_line(line: &str, center: (i32, i32)) -> Option<Vec<Command>> {
     let verb = line.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
     if matches!(verb.as_str(), "open" | "launch" | "start" | "run") && !line.contains('"') {
-        if let Some(c) = match_instant(line, center) {
+        if let Some(c) = plain(line, center) {
             return Some(c);
         }
     }
     match crate::parse_line(line)? {
-        Command::Unknown { .. } => match_instant(line, center),
+        Command::Unknown { .. } => plain(line, center),
         c => Some(vec![c]),
     }
+}
+
+/// A plain phrase from a client: fixed phrases, then Windfall's own model. A
+/// command line with a mistake in it ("box 10 20 30") is not a phrase.
+pub fn plain(line: &str, center: (i32, i32)) -> Option<Vec<Command>> {
+    match_instant(line, center).or_else(|| {
+        let numbers = line.split_whitespace().filter(|w| w.starts_with(|c: char| c.is_ascii_digit() || c == '-')).count();
+        (numbers < 2).then(|| crate::intent::understand(line, center)).flatten()
+    })
 }
 
 /// `center` is the screenshot-pixel centre of the active display.
@@ -416,6 +425,18 @@ mod tests {
         assert_eq!(m("open Downloads").as_deref(), Some("open \"Downloads\""));
         assert_eq!(m("open the Downloads folder").as_deref(), Some("open \"Downloads\""));
         assert_eq!(m("Open Visual Studio Code").as_deref(), Some("open \"Visual Studio Code\""));
+    }
+
+    #[test]
+    fn plain_lines_from_clients() {
+        let p = |s: &str| plain_or_line(s, (640, 360)).map(|v| v.iter().map(|c| c.to_string()).collect::<Vec<_>>().join("; "));
+        assert_eq!(p("make it a bit louder").as_deref(), Some("volume up"));
+        assert_eq!(p("open notepad and type hello").as_deref(), Some("open \"notepad\"; type \"hello\""));
+        assert_eq!(p("open \"Notepad\"").as_deref(), Some("open \"Notepad\""));
+        assert_eq!(p("press ctrl+t").as_deref(), Some("press ctrl+t"));
+        for s in ["box 10 20 30", "drag 10 20 30", "clik 412 80", "delete the file", "frobnicate"] {
+            assert_eq!(p(s), None, "{s}");
+        }
     }
 
     #[test]

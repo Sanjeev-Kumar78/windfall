@@ -318,10 +318,10 @@ Example JSON config:
 | Tool | Action |
 |---|---|
 | `windfall_observe` | Returns a screenshot and `#N` controls. Supports `screenshot=false`, `region=[x,y,w,h]`, and `delta=true`. |
-| `windfall_act` | Runs command lines through the safety gate. Supports `observe=true`, `delta=true`, and local `expect` checks. |
+| `windfall_act` | Runs command lines through the safety gate. Plain requests such as `make it a bit louder` also work. Supports `observe=true`, `delta=true`, and local `expect` checks. |
 | `windfall_explore` | Maps an app's controls (`deep=true` opens tabs and menus in Background mode). |
 | `windfall_open` | Opens an app, Store app, known folder, file, or URL. |
-| `windfall_run_task` | Hands a complete goal to Windfall's configured planner. |
+| `windfall_run_task` | Hands a complete goal to Windfall's configured planner. Simple requests need no planner. |
 | `windfall_set_mode` | Changes mode (`dry-run`, `background`, `drive`, `guide`). Drive requires `allow_drive = true`. |
 | `windfall_stop` | Stops active work, clears cached state, and releases held keys. |
 
@@ -387,7 +387,7 @@ git push origin v1.0.0
 
 ## Known limits
 
-- **Automated tests:** 131 passing unit and integration tests (plus 2 opt-in ignored live tests).
+- **Automated tests:** 132 passing unit and integration tests (plus 2 opt-in ignored live tests).
 - **Own request model:** It handles one command or a few simple steps, in English and Hindi. It does not see the screen. Tasks that need the screen go to your main model.
 - **Tasks run one at a time:** Windfall does not run several tasks at once.
 - **Background focus:** Some apps, such as browsers, need the keyboard focus for a moment before keys work. Windfall gives it back, but it can miss a few of your keystrokes.

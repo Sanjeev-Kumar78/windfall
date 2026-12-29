@@ -575,7 +575,7 @@ impl Agent {
                     }
                 }
             }
-            if let (Command::Unknown { .. }, Some(cmds)) = (&cmd, match_instant(&line, (640, 360)).filter(|_| self.mode != Mode::Guide)) {
+            if let (Command::Unknown { .. }, Some(cmds)) = (&cmd, windfall_core::instant::plain(&line, (640, 360)).filter(|_| self.mode != Mode::Guide)) {
                 // A plain phrase in the middle of a batch.
                 let res = self.run_instant(&cmds, ui, &mut log);
                 let failed = res.iter().any(|r| !r.starts_with("ok"));
