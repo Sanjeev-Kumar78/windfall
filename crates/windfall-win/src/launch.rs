@@ -364,9 +364,24 @@ impl Expect {
 /// put the next typed words into a document that is already open.
 const DOCUMENT_APPS: &[&str] = &["notepad", "winword", "excel", "powerpnt", "mspaint", "wordpad", "cmd", "powershell", "windowsterminal"];
 
+thread_local! {
+    static QUIET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `open` without pulling the window in front of what the user is doing.
+pub fn open_behind(name: &str) -> Result<Opened> {
+    QUIET.with(|q| q.set(true));
+    let r = open(name);
+    QUIET.with(|q| q.set(false));
+    r
+}
+
 fn bring_forward(w: &WindowInfo) -> WindowInfo {
     if winlist::is_minimized(w) {
         let _ = winlist::set_window_state(w.hwnd, "restore");
+    }
+    if QUIET.with(|q| q.get()) {
+        return winlist::info_of(w.hwnd).unwrap_or_else(|| w.clone());
     }
     if !winlist::foreground().is_some_and(|f| f.hwnd == w.hwnd) {
         winlist::activate(w.handle());
@@ -447,7 +462,7 @@ fn already_open(windows: &[WindowInfo], label: &str, expect: &Expect) -> Option<
     if expect.exes.iter().any(|e| DOCUMENT_APPS.contains(&e.as_str())) {
         return None;
     }
-    let w = windows.iter().find(|w| expect.matches(w) && !winlist::is_floating(w))?;
+    let w = winlist::preferred_of(windows.iter().filter(|w| expect.matches(w) && !winlist::is_floating(w)))?;
     Some(Opened { what: format!("{label} (it was already open)"), window: Some(bring_forward(w)) })
 }
 

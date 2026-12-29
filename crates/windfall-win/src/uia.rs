@@ -27,13 +27,13 @@ enum Req {
     Snapshot { hwnd: isize, max: usize, reply: Sender<Result<Vec<Element>>> },
     Act { id: u32, action: Action, text: String, reply: Sender<Result<String>> },
     At { x: i32, y: i32, reply: Sender<Option<Element>> },
-    HitRisky { x: i32, y: i32, child: Option<(isize, u32)>, reply: Sender<Option<Element>> },
+    HitRisky { x: i32, y: i32, child: Option<(isize, isize)>, reply: Sender<Option<Element>> },
     Of { hwnd: isize, reply: Sender<Option<Element>> },
-    PressAt { x: i32, y: i32, child: isize, pid: u32, reply: Sender<Result<String>> },
+    PressAt { x: i32, y: i32, child: isize, window: isize, reply: Sender<Result<String>> },
     Focused { reply: Sender<Option<Element>> },
     Shortcuts { hwnd: isize, reply: Sender<Result<Vec<(String, String)>>> },
     Accel { hwnd: isize, combo: String, reply: Sender<Result<Option<String>>> },
-    Scroll { x: i32, y: i32, dir: u8, notches: u8, pid: u32, reply: Sender<Result<String>> },
+    Scroll { x: i32, y: i32, dir: u8, notches: u8, child: isize, window: isize, reply: Sender<Result<String>> },
 }
 
 static WORKER: OnceLock<Sender<Req>> = OnceLock::new();
@@ -69,18 +69,18 @@ pub fn element_at(x: i32, y: i32) -> Option<Element> {
 }
 
 /// Hit-test for safety gating: finds the element at `(x, y)` (looking through
-/// Windfall's panel via `child = Some((hwnd, pid))` when needed) and walks up
+/// Windfall's panel via `child = Some((hwnd, window))` when needed) and walks up
 /// to 6 containing ancestors matching `press_at_impl`, returning the first
 /// password/sensitive/risky control or the innermost element.
-pub fn hit_test_risky(x: i32, y: i32, child: Option<(isize, u32)>) -> Option<Element> {
+pub fn hit_test_risky(x: i32, y: i32, child: Option<(isize, isize)>) -> Option<Element> {
     call(|reply| Req::HitRisky { x, y, child, reply }, Duration::from_secs(3)).ok().flatten()
 }
 
 /// Scroll the scrollable element under a point through UI Automation (no
 /// focus, no pointer), checking the scroll position really moved.
 /// `dir`: 0 up, 1 down, 2 left, 3 right. Err if nothing scrollable is there.
-pub fn scroll_at(x: i32, y: i32, dir: u8, notches: u8, pid: u32) -> Result<String> {
-    call(|reply| Req::Scroll { x, y, dir, notches, pid, reply }, Duration::from_secs(6))?
+pub fn scroll_at(x: i32, y: i32, dir: u8, notches: u8, child: isize, window: isize) -> Result<String> {
+    call(|reply| Req::Scroll { x, y, dir, notches, child, window, reply }, Duration::from_secs(6))?
 }
 
 /// Invoke the control in a window that advertises this shortcut (its
@@ -92,8 +92,8 @@ pub fn invoke_accelerator(hwnd: isize, combo: &str) -> Result<Option<String>> {
 /// Press the control at a point through UI Automation (invoke, toggle,
 /// select or expand), looking through other processes' windows on top
 /// (Windfall's own panel): `child` is the target app's window under the point.
-pub fn press_at(x: i32, y: i32, child: isize, pid: u32) -> Result<String> {
-    call(|reply| Req::PressAt { x, y, child, pid, reply }, Duration::from_secs(6))?
+pub fn press_at(x: i32, y: i32, child: isize, window: isize) -> Result<String> {
+    call(|reply| Req::PressAt { x, y, child, window, reply }, Duration::from_secs(6))?
 }
 
 /// The element for a window handle (a child window under a point).
@@ -151,8 +151,8 @@ fn run(rx: Receiver<Req>) {
                 let r = unsafe { hit_test_risky_impl(&state, x, y, child) };
                 let _ = reply.send(r);
             }
-            Req::PressAt { x, y, child, pid, reply } => {
-                let r = unsafe { press_at_impl(&state, x, y, HWND(child as *mut _), pid) };
+            Req::PressAt { x, y, child, window, reply } => {
+                let r = unsafe { press_at_impl(&state, x, y, HWND(child as *mut _), window) };
                 let _ = reply.send(r);
             }
             Req::Of { hwnd, reply } => {
@@ -163,8 +163,8 @@ fn run(rx: Receiver<Req>) {
                 let r = unsafe { state.uia.GetFocusedElement().ok().and_then(|e| describe(&e, 0)) };
                 let _ = reply.send(r);
             }
-            Req::Scroll { x, y, dir, notches, pid, reply } => {
-                let r = unsafe { scroll_impl(&state, x, y, dir, notches, pid) };
+            Req::Scroll { x, y, dir, notches, child, window, reply } => {
+                let r = unsafe { scroll_impl(&state, x, y, dir, notches, HWND(child as *mut _), window) };
                 let _ = reply.send(r);
             }
             Req::Shortcuts { hwnd, reply } => {
@@ -280,13 +280,29 @@ unsafe fn find_smallest_at(st: &State, x: i32, y: i32, child: HWND) -> Option<IU
     best.map(|b| b.1)
 }
 
-unsafe fn hit_test_risky_impl(st: &State, x: i32, y: i32, child: Option<(isize, u32)>) -> Option<Element> {
+/// Is the element part of top-level window `window` (or its menu or dialog)?
+/// Not just the same process: that may be another window of the same app.
+unsafe fn in_window(st: &State, e: &IUIAutomationElement, window: isize) -> bool {
+    let Ok(walker) = st.uia.ControlViewWalker() else { return false };
+    let mut cur = Some(e.clone());
+    for _ in 0..40 {
+        let Some(el) = cur.take() else { break };
+        if let Some(h) = el.CurrentNativeWindowHandle().ok().filter(|h| !h.is_invalid()) {
+            let root = windows::Win32::UI::WindowsAndMessaging::GetAncestor(h, windows::Win32::UI::WindowsAndMessaging::GA_ROOT);
+            return crate::winlist::belongs(root.0 as isize, window);
+        }
+        cur = walker.GetParentElement(&el).ok();
+    }
+    false
+}
+
+unsafe fn hit_test_risky_impl(st: &State, x: i32, y: i32, child: Option<(isize, isize)>) -> Option<Element> {
     let start = match child {
-        Some((h, pid)) => st
+        Some((h, window)) => st
             .uia
             .ElementFromPoint(POINT { x, y })
             .ok()
-            .filter(|e| e.CurrentProcessId().map(|p| p as u32 == pid).unwrap_or(false))
+            .filter(|e| in_window(st, e, window))
             .or_else(|| find_smallest_at(st, x, y, HWND(h as *mut _))),
         None => st.uia.ElementFromPoint(POINT { x, y }).ok(),
     }?;
@@ -463,7 +479,7 @@ unsafe fn snapshot_impl(st: &mut State, hwnd: HWND, max: usize) -> Result<Vec<El
     Ok(st.last.iter().map(|(el, _)| el.clone()).collect())
 }
 
-unsafe fn press_at_impl(st: &State, x: i32, y: i32, child: HWND, pid: u32) -> Result<String> {
+unsafe fn press_at_impl(st: &State, x: i32, y: i32, child: HWND, window: isize) -> Result<String> {
     let contains = |e: &IUIAutomationElement| e.CurrentBoundingRectangle().map(|r| r.left <= x && x < r.right && r.top <= y && y < r.bottom).unwrap_or(false);
     // The element at the point, if it belongs to the target app; otherwise
     // (something of ours is on top) the smallest element of the target window there.
@@ -471,7 +487,7 @@ unsafe fn press_at_impl(st: &State, x: i32, y: i32, child: HWND, pid: u32) -> Re
         .uia
         .ElementFromPoint(POINT { x, y })
         .ok()
-        .filter(|e| e.CurrentProcessId().map(|p| p as u32 == pid).unwrap_or(false))
+        .filter(|e| in_window(st, e, window))
         .or_else(|| find_smallest_at(st, x, y, child));
     let walker = st.uia.ControlViewWalker()?;
     let mut cur = e;
@@ -506,12 +522,15 @@ unsafe fn press_at_impl(st: &State, x: i32, y: i32, child: HWND, pid: u32) -> Re
     bail!("nothing pressable there")
 }
 
-unsafe fn scroll_impl(st: &State, x: i32, y: i32, dir: u8, notches: u8, pid: u32) -> Result<String> {
+unsafe fn scroll_impl(st: &State, x: i32, y: i32, dir: u8, notches: u8, child: HWND, window: isize) -> Result<String> {
     let vertical = dir < 2;
-    let start = st.uia.ElementFromPoint(POINT { x, y }).context("nothing at that point")?;
-    if pid != 0 && start.CurrentProcessId().map(|p| p as u32 != pid).unwrap_or(true) {
-        bail!("another window is covering that point");
-    }
+    let start = st
+        .uia
+        .ElementFromPoint(POINT { x, y })
+        .ok()
+        .filter(|e| in_window(st, e, window))
+        .or_else(|| find_smallest_at(st, x, y, child))
+        .context("nothing at that point")?;
     let walker = st.uia.ControlViewWalker()?;
     // The element under the point, or the nearest ancestor that scrolls this way.
     let mut cur = Some(start);

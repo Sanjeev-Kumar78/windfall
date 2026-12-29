@@ -1,0 +1,84 @@
+# Phrases used to choose the confidence level. Never trained on. expected | said
+scroll_down | could you go down some
+scroll_down | keep going down the page
+scroll_up | take the page up a little
+vol_up | volume is really low bump it
+vol_up | make this a bit louder please
+vol_down | that is really loud lower it
+mute | shut the sound off
+unmute | sound back on please
+vol_set 30 | bring volume to 30
+open spotify | fire up spotify for me
+open calculator | i need the calculator
+open blender | get blender running
+open downloads | take me to downloads
+switch chrome | flip over to chrome
+switch vs code | bring vs code to the front
+minimize | hide this window for now
+minimize_app discord | hide discord
+maximize | make this window fill the screen
+close | i'm done with this window
+close_app teams | get rid of teams
+close_app notepad | shut notepad down
+snap_left | stick this on the left side
+snap_right | throw the window to the right half
+new_tab | give me a blank tab
+close_tab | drop this tab
+next_tab | hop to the next tab
+prev_tab | tab to the left
+reopen_tab | get back the tab i closed
+back | take me back one page
+refresh | load the page again
+zoom_in | the letters are too small
+zoom_out | everything is too big make it smaller
+copy | copy what i highlighted
+paste | put what i copied here
+undo | take that back
+redo | redo what i undid
+select_all | highlight all the text
+save | save what i have so far
+play_pause | hold the music
+next_track | skip to another song
+prev_track | go back one song
+task_view | which windows do i have open
+show_desktop | hide all my windows
+new_desktop | i need another desktop
+next_desktop | move to the other desktop
+screenshot | grab a picture of my screen
+web rust lifetimes | look up rust lifetimes
+web train times to puri | search online for train times to puri
+youtube arijit singh | put on arijit singh on youtube
+youtube watercolor basics | find videos about watercolor basics on youtube
+top | jump back to the top
+bottom | take me to the very end of the document
+other | open chrome and look for cheap shoes
+other | how do i undo in excel
+other | don't close this window
+other | close every tab except this one
+other | write a short note to my teacher
+other | click the second result
+other | rename this folder to semester 5
+other | why is my laptop slow
+other | turn off the wifi
+other | save this as final.pdf
+other | scroll until you find the pricing table
+other | copy the last paragraph
+other | delete spotify
+other | restart my computer
+other | make the heading bold
+other | search my inbox for the invoice
+other | set an alarm for 6
+other | thanks that was helpful
+other | send this to priya on whatsapp
+other | switch to dark mode
+other | play the second video
+other | mute this tab when the call starts
+other | translate this page
+other | open the third email
+other | sort my downloads by date
+other | what does refresh mean
+other | go to the settings page and find bluetooth
+other | tell me about blender
+other | paste the table into excel
+other | move the photos to my drive
+other | add a new slide

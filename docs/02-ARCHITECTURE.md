@@ -7,7 +7,8 @@ Run with no arguments, it starts the tray app. The same binary also has
 ```
 crates/
   windfall-core    OS-neutral: command grammar, streaming line splitter, safety gate,
-                   instant commands, coordinate mapping, element table, prompt and
+                   instant commands, own request model (`intent.rs`),
+                   coordinate mapping, element table, prompt and
                    turn builder, config. Unit-tested on any OS.
   windfall-llm     Planner providers over plain HTTP (blocking reqwest + SSE):
                    anthropic, openai (Responses), gemini, openai-compatible
@@ -171,9 +172,22 @@ Windfall.
 ### 9. Files
 - Config: `%APPDATA%\Windfall\config.toml`
 - Run logs (JSONL, one line per command with timings): `%LOCALAPPDATA%\Windfall\runs\`
+- Learned wordings: `%LOCALAPPDATA%\Windfall\learned_phrases.txt`
 - Per-app notes: `[notes]` table in the config.
 
-### 10. PowerToys
+### 10. Who answers a request
+1. Fixed phrases ("next tab").
+2. The own request model: one command, or up to four simple steps. No network.
+3. A control's name on screen ("click Save").
+4. A saved recipe of the same task.
+5. The planner (your main model).
+
+Each stage passes on what it is not sure of. The own model is two linear
+classifiers over hashed words, letter groups and word meanings, with 8-bit
+weights (`intent/model.bin`, 1 MB). It picks from a fixed list, so it cannot
+invent a command. See [04-COMMANDS](04-COMMANDS.md#windfalls-own-request-model).
+
+### 11. PowerToys
 This is optional; `doctor` reports whether it is installed. Windfall can use
 it in these ways:
 

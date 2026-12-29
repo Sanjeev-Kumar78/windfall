@@ -1,0 +1,97 @@
+# Words that mean the same thing, in English and in Hindi (both scripts).
+#   idea: words
+# The model learns from ideas as well as words, so a wording it never saw
+# ("dismiss the current tab") still reads as ones it did ("close this tab").
+# "_" are polite and small words that change nothing. Train again after editing.
+_: the a an this that these those it its please kindly me my mine our us for of is are am be was were i im id ill you your we would could can will shall may might should like want need wish lets let just now here there so really very to at do does go ahead with some any one once quickly currently current get gets have has got ok okay hey sir thanks thank by as kind able
+_: को का की के है हैं हो में से पर ये यह इस इसे इसको उसे वह वो मेरा मेरी मेरे मुझे हमें कृपया प्लीज ज़रा जरा जी तो ही भी अभी एक कर करो करें कीजिए करिए करना करदो दो दीजिए दें देना दिया लो ले लीजिए लें
+_: ko ka ki ke hai hain ho mein se par pe ye yeh isko ise wo woh mera meri mere mujhe zara jara toh hi abhi ek kar karo karein kijiye karna kardo dijiye dena de lo le lijiye na yaar bhai
+open: open opens opened launch start starts run boot fire load bring pull begin fetch opening
+open: खोलो खोल खोलिए खोलें खोलना ओपन चालू शुरू स्टार्ट लॉन्च
+open: kholo khol kholiye kholna chalu shuru
+close: close closes shut quit exit kill end dismiss terminate finished done leave discard rid
+close: बंद बन्द क्लोज हटाओ
+close: band bandh hatao
+new: new another fresh blank extra additional empty
+new: नया नई नयी नए दूसरा
+new: naya nayi naye
+tab: tab tabs टैब टॅब
+window: window windows विंडो खिड़की app application program apps programs ऐप एप
+page: page site webpage website पेज साइट
+desktop: desktop desktops workspace workspaces डेस्कटॉप
+screen: screen display स्क्रीन
+down: down lower below downward downwards further नीचे neeche niche
+up: up higher above upward upwards ऊपर upar oopar
+left: left leftwards बाएं बाएँ baayein baye
+right: right rightwards दाएं दाएँ daayein daye
+scroll: scroll slide roll swipe स्क्रॉल
+top: top beginning topmost शुरुआत
+bottom: bottom endmost आखिर अंत
+volume: volume sound audio loudness noise speaker speakers आवाज़ आवाज वॉल्यूम वोल्यूम साउंड ध्वनि awaaz awaz aawaz
+more: increase raise boost louder loud stronger amplify बढ़ाओ बढ़ा बढ़ाएं बढ़ाइए बढाओ तेज तेज़ badhao badha tez
+less: decrease reduce quieter softer lessen soft weaker कम घटाओ घटा धीमी धीमा धीरे kam ghatao dheere dheemi
+bit: bit little slightly थोड़ा थोड़ी थोडा thoda thodi
+lot: lot lots बहुत bahut
+mute: mute silence silent quiet hush म्यूट चुप शांत chup
+unmute: unmute
+music: music song songs track tune video playback playlist गाना गाने गीत संगीत म्यूजिक म्यूज़िक वीडियो gaana gana gaane
+play: play resume continue unpause चलाओ बजाओ चलाएं बजाएं चला बजा प्ले chalao bajao
+stop: stop pause halt hold freeze रोको रोकें रोक पॉज़ roko rok
+next: next following skip forward onward अगला अगली अगले agla agli agle
+prev: previous last back prior earlier before return पिछला पिछली पिछले वापस पीछे आखिरी pichla pichhla pichle wapas peeche
+switch: switch swap change flip jump hop focus बदलो बदल स्विच badlo badal
+small: small smaller minimize minimise shrink hide tuck collapse tiny छोटा छोटी मिनिमाइज छुपाओ chhota chota chupao
+big: big bigger large larger maximize maximise enlarge expand grow magnify fullscreen full entire largest huge बड़ा बड़ी मैक्सिमाइज bada
+zoom: zoom ज़ूम जूम
+text: text letters font words writing अक्षर टेक्स्ट
+refresh: refresh reload update रिफ्रेश रीलोड दोबारा dobara
+copy: copy duplicate कॉपी
+paste: paste insert पेस्ट चिपकाओ
+cut: cut कट
+undo: undo revert reverse mistake oops अनडू undone
+redo: redo रीडू
+all: all everything every whole सब सभी सारा पूरा sab sabhi poora
+select: select highlight mark चुनो सेलेक्ट chuno
+save: save store keep सेव सहेजो सहेजें
+file: file files document documents work changes progress फ़ाइल फाइल दस्तावेज़ बदलाव
+find: find search look google lookup खोजो ढूंढो सर्च खोज khojo dhundho dhoondo
+web: online internet web इंटरनेट ऑनलाइन
+youtube: youtube yt यूट्यूब
+shot: screenshot screenshots snip snap picture capture photograph स्क्रीनशॉट
+show: show see view display reveal दिखाओ देखो dikhao
+type: type write input put लिखो टाइप लिखें likho
+press: press hit push tap strike दबाओ दबाएं dabao
+click: click choose pick क्लिक
+key: enter return escape esc space spacebar backspace key arrow keyboard कुंजी एंटर
+visit: visit browse navigate जाओ जाएं चलो jao jaao chalo
+bold: bold बोल्ड
+italic: italic italics
+underline: underline underlined
+print: print printout प्रिंट
+restore: restore normal
+taskview: overview
+not: dont not never without except unless avoid मत नहीं mat nahi nahin
+and: and then also plus और फिर तथा एवं aur phir fir
+when: when while until till whenever if जब तक अगर बाद jab tak agar baad
+ask: how why who whom whose where which कैसे क्यों कौन कहाँ कहां क्या kaise kyun kyu kaun kahan kya
+send: send mail email message reply share call phone भेजो भेज ईमेल मैसेज संदेश फोन कॉल bhejo bhej
+delete: delete remove erase trash uninstall wipe डिलीट मिटाओ mitao
+doc: letter essay poem report story note notes article table list चिट्ठी पत्र
+make: make create build design draw paint sketch बनाओ बना banao
+buy: buy order pay book purchase reserve खरीदो बुक टिकट kharido
+_: on in out into over from move moving turn take give tell use set put drop add something thing things part way s t n through moment while
+_: ले चल जरूर थोडी
+again: again repeat anymore longer फिरसे
+nth: first second third fourth two three four five several double
+color: red blue green yellow black white
+control: button link icon box option menu checkbox field बटन लिंक
+image: photo photos image images pic फोटो तस्वीर
+pc: computer laptop pc machine कंप्यूटर लैपटॉप
+device: wifi bluetooth light lights lamp fan tv alarm timer लाइट पंखा टीवी अलार्म
+person: boss mother mom mum father dad friend teacher sister brother manager team मम्मी पापा दोस्त बॉस mummy papa dost
+away: away aside off
+hear: hear listen सुनाई सुनो
+shot: photograph grab snapshot
+visit: head
+write: compose draft
+percent: percent प्रतिशत

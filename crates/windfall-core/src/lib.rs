@@ -5,6 +5,7 @@ pub mod config;
 pub mod elements;
 pub mod geometry;
 pub mod instant;
+pub mod intent;
 pub mod mode;
 pub mod prompt;
 pub mod safety;

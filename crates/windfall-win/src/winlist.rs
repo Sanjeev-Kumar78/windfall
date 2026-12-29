@@ -263,22 +263,143 @@ pub fn norm_title(s: &str) -> String {
 /// windows lose to normal ones. A browser tab's title ("New tab - Personal -
 /// Microsoft Edge") that is not the window's active tab falls back to the
 /// window named by its trailing part ("Personal - Microsoft Edge").
+///
+/// "W3" (the number shown in window lists) names one exact window.
 pub fn find_window(name: &str) -> Option<WindowInfo> {
-    let n = norm_title(name.trim().trim_matches('"'));
-    if n.is_empty() {
-        return None;
-    }
-    let here = app_windows();
-    let look = |pool: &[WindowInfo]| {
-        find_window_exact(&n, pool).or_else(|| {
-            let parts: Vec<&str> = n.split(" - ").collect();
-            (1..parts.len()).find_map(|i| find_window_exact(&parts[i..].join(" - "), pool))
-        })
-    };
-    look(&here).or_else(|| look(&other_desktop_windows()))
+    find_windows(name).into_iter().next()
 }
 
-fn find_window_exact(n: &str, pool: &[WindowInfo]) -> Option<WindowInfo> {
+/// Every window that fits `name` equally well, the best choice first: the
+/// window the task already uses, then the most recently used one. More than
+/// one means the name does not tell copies of an app apart.
+pub fn find_windows(name: &str) -> Vec<WindowInfo> {
+    let n = norm_title(name.trim().trim_matches('"'));
+    if n.is_empty() {
+        return Vec::new();
+    }
+    if let Some(w) = by_number(&n) {
+        return vec![w];
+    }
+    let look = |pool: &[WindowInfo]| {
+        let parts: Vec<&str> = n.split(" - ").collect();
+        (0..parts.len()).map(|i| find_window_exact(&parts[i..].join(" - "), pool)).find(|v| !v.is_empty()).unwrap_or_default()
+    };
+    let mut hits = look(&app_windows());
+    if hits.is_empty() {
+        hits = look(&other_desktop_windows());
+    }
+    prefer(&mut hits, &PREFERRED.lock());
+    hits
+}
+
+/// Windows the running task uses, most recent first (empty: no task).
+static PREFERRED: parking_lot::Mutex<Vec<isize>> = parking_lot::Mutex::new(Vec::new());
+
+pub fn set_preferred(windows: Vec<isize>) {
+    *PREFERRED.lock() = windows;
+}
+
+/// Move the windows in `first` to the front, in that order; the rest keep theirs.
+fn prefer(hits: &mut [WindowInfo], first: &[isize]) {
+    hits.sort_by_key(|w| first.iter().position(|h| *h == w.hwnd).unwrap_or(usize::MAX));
+}
+
+/// The app's window to reuse among several: the task's own one first.
+pub fn preferred_of<'a>(pool: impl Iterator<Item = &'a WindowInfo>) -> Option<&'a WindowInfo> {
+    let first = PREFERRED.lock();
+    pool.min_by_key(|w| first.iter().position(|h| *h == w.hwnd).unwrap_or(usize::MAX))
+}
+
+/// Numbers given to windows, in the order they were first listed. A number is
+/// never used again, even when Windows reuses the handle for another app.
+static NUMBERS: parking_lot::Mutex<Vec<(isize, u32)>> = parking_lot::Mutex::new(Vec::new());
+
+/// The window's lasting number, shown as `W3`: titles change and repeat, this does not.
+pub fn number(w: &WindowInfo) -> usize {
+    let mut g = NUMBERS.lock();
+    if let Some(i) = g.iter().rposition(|k| *k == (w.hwnd, w.pid)) {
+        return i + 1;
+    }
+    g.push((w.hwnd, w.pid));
+    g.len()
+}
+
+fn by_number(n: &str) -> Option<WindowInfo> {
+    let i: usize = n.strip_prefix('w')?.parse().ok()?;
+    let (h, pid) = *NUMBERS.lock().get(i.checked_sub(1)?)?;
+    info_of(h).filter(|w| alive(h) && w.pid == pid)
+}
+
+/// The window that owns this one (a dialog's app window), if any.
+fn owner(h: isize) -> Option<isize> {
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindow, GW_OWNER};
+    unsafe { GetWindow(HWND(h as *mut _), GW_OWNER) }.ok().filter(|o| !o.is_invalid()).map(|o| o.0 as isize)
+}
+
+/// Is top-level window `h` part of `target`: the window itself, a dialog it
+/// owns, or one of its menus? Another window of the same app is not, even
+/// though browsers, Explorer and Notepad run them all in one process.
+pub fn belongs(h: isize, target: isize) -> bool {
+    let mut cur = Some(h);
+    for _ in 0..8 {
+        match cur {
+            Some(c) if c == target => return true,
+            Some(c) => cur = owner(c),
+            None => break,
+        }
+    }
+    // Menus and drop-downs often have no owner, and never a title.
+    unsafe {
+        let (a, b) = (HWND(h as *mut _), HWND(target as *mut _));
+        GetWindowTextLengthW(a) == 0 && {
+            let (mut pa, mut pb) = (0u32, 0u32);
+            GetWindowThreadProcessId(a, Some(&mut pa));
+            GetWindowThreadProcessId(b, Some(&mut pb));
+            let mut cls = [0u16; 64];
+            GetClassNameW(a, &mut cls);
+            pa != 0 && pa == pb && !matches!(from_wide(&cls).as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "WorkerW")
+        }
+    }
+}
+
+/// The dialog that blocks this window (Save as, a question), if one is open.
+pub fn blocking_dialog(h: isize) -> Option<WindowInfo> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindow, GW_ENABLEDPOPUP};
+    let hwnd = HWND(h as *mut _);
+    unsafe {
+        if IsWindowEnabled(hwnd).as_bool() {
+            return None;
+        }
+        let d = GetWindow(hwnd, GW_ENABLEDPOPUP).ok()?;
+        if d.is_invalid() || d == hwnd || !IsWindowVisible(d).as_bool() {
+            return None;
+        }
+        info(d).filter(|w| !w.rect.is_empty())
+    }
+}
+
+/// Still there and not hidden (some apps only hide a window they "close").
+pub fn usable(h: isize) -> bool {
+    alive(h) && unsafe { IsWindowVisible(HWND(h as *mut _)).as_bool() }
+}
+
+/// Milliseconds since Windows started, on the clock `last_input` uses.
+pub fn tick() -> u32 {
+    unsafe { windows::Win32::System::SystemInformation::GetTickCount() }
+}
+
+/// When the mouse or keyboard was last used (`tick` time).
+pub fn last_input() -> u32 {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    let mut i = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    unsafe {
+        let _ = GetLastInputInfo(&mut i);
+    }
+    i.dwTime
+}
+
+fn find_window_exact(n: &str, pool: &[WindowInfo]) -> Vec<WindowInfo> {
     let n = n.to_string();
     let alias = match n.as_str() {
         "edge" | "microsoft edge" => "msedge",
@@ -293,7 +414,7 @@ fn find_window_exact(n: &str, pool: &[WindowInfo]) -> Option<WindowInfo> {
         other => other,
     };
     let words: Vec<&str> = n.split_whitespace().collect();
-    let mut best: Option<(i32, WindowInfo)> = None;
+    let mut best: (i32, Vec<WindowInfo>) = (i32::MIN, Vec::new());
     for w in pool.iter().cloned() {
         let title = norm_title(&w.title);
         let stem = w.exe.trim_end_matches(".exe");
@@ -316,12 +437,14 @@ fn find_window_exact(n: &str, pool: &[WindowInfo]) -> Option<WindowInfo> {
         if is_minimized(&w) {
             score -= 10;
         }
-        // Earlier in z-order (more recently used) wins ties: keep the first.
-        if best.as_ref().map_or(true, |(b, _)| score > *b) {
-            best = Some((score, w));
+        // Ties stay in z-order: the most recently used one first.
+        if score > best.0 {
+            best = (score, vec![w]);
+        } else if score == best.0 {
+            best.1.push(w);
         }
     }
-    best.map(|(_, w)| w)
+    best.1
 }
 
 /// The app window under a point, looking *through* Windfall's own windows
@@ -329,6 +452,16 @@ fn find_window_exact(n: &str, pool: &[WindowInfo]) -> Option<WindowInfo> {
 /// the top-level window in z-order that contains the point, and the deepest
 /// child under it.
 pub fn target_at(x: i32, y: i32) -> Option<(HWND, WindowInfo)> {
+    window_at(x, y, &|w| !w.is_windfall())
+}
+
+/// The part of window `target` under a point (its open menu or dialog first),
+/// looking through whatever covers it: the user may be working on top.
+pub fn within(target: isize, x: i32, y: i32) -> Option<(HWND, WindowInfo)> {
+    window_at(x, y, &|w| belongs(w.hwnd, target))
+}
+
+fn window_at(x: i32, y: i32, fits: &dyn Fn(&WindowInfo) -> bool) -> Option<(HWND, WindowInfo)> {
     let mut hwnds: Vec<HWND> = Vec::new();
     unsafe {
         let _ = EnumWindows(Some(enum_proc), LPARAM(&mut hwnds as *mut _ as isize));
@@ -343,7 +476,7 @@ pub fn target_at(x: i32, y: i32) -> Option<(HWND, WindowInfo)> {
             continue;
         }
         let Some(w) = info(h) else { continue };
-        if w.is_windfall() {
+        if !fits(&w) {
             continue;
         }
         // Descend to the deepest visible child at the point.
@@ -632,6 +765,33 @@ mod tests {
         assert_eq!(snap_rect(work, dlg, "center", false).unwrap(), (710, 330, 500, 380));
         assert_eq!(snap_rect(work, dlg, "right", false).unwrap(), (1420, 330, 500, 380));
         assert_eq!(snap_rect(work, dlg, "center", true).unwrap(), (288, 156, 1344, 728));
+    }
+
+    fn mk(hwnd: isize, exe: &str, title: &str) -> WindowInfo {
+        WindowInfo { hwnd, title: title.into(), class: String::new(), pid: 7, exe: exe.into(), rect: Rect::new(0, 0, 900, 700) }
+    }
+
+    #[test]
+    fn copies_of_one_app_are_all_found_and_the_tasks_own_comes_first() {
+        let pool = [mk(11, "notepad.exe", "Untitled - Notepad"), mk(12, "notepad.exe", "Untitled - Notepad"), mk(13, "notepad.exe", "todo.txt - Notepad")];
+        let ids = |v: &[WindowInfo]| v.iter().map(|w| w.hwnd).collect::<Vec<_>>();
+        let mut hits = find_window_exact("untitled - notepad", &pool);
+        assert_eq!(ids(&hits), [11, 12]);
+        prefer(&mut hits, &[12]);
+        assert_eq!(ids(&hits), [12, 11]);
+        // A title that names one of them is not ambiguous.
+        assert_eq!(ids(&find_window_exact("todo.txt", &pool)), [13]);
+        assert_eq!(find_window_exact("notepad", &pool).len(), 3);
+    }
+
+    #[test]
+    fn window_numbers_last_and_are_never_reused() {
+        let (a, b) = (mk(-501, "a.exe", "same"), mk(-502, "a.exe", "same"));
+        let (na, nb) = (number(&a), number(&b));
+        assert_ne!(na, nb);
+        assert_eq!(number(&WindowInfo { title: "renamed".into(), ..a.clone() }), na);
+        // Windows gave the handle to another program.
+        assert!(number(&WindowInfo { pid: 8, ..a }) > nb);
     }
 
     #[test]

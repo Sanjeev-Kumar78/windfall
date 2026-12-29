@@ -6,12 +6,14 @@ use crate::command::{parse_combo, Command, ScrollDir};
 /// Polite wrapping that does not change what is asked ("can you … for me").
 const LEAD: &[&str] = &[
     "hey windfall", "ok windfall", "okay windfall", "windfall", "please", "can you", "could you", "would you", "will you", "i want you to", "i need you to",
-    "go ahead and", "just", "now", "hey", "ok", "okay", "kindly",
+    "go ahead and", "just", "now", "hey", "ok", "okay", "kindly", "i would like you to", "i'd like you to", "i would like to", "i'd like to", "i would really like you to",
+    "i'd love you to", "i was wondering if you could", "i wonder if you could", "would you be so kind as to", "be so kind as to", "would you mind", "can we", "could we", "let us",
+    "let's", "do me a favor and", "do me a favour and", "quickly", "ज़रा", "कृपया", "प्लीज", "zara",
 ];
 const TAIL: &[&str] = &["please", "for me", "right now", "now", "thanks", "thank you"];
 
 /// Drop leading polite words, keeping the request's own spelling.
-fn strip_lead(mut s: &str) -> &str {
+pub(crate) fn strip_lead(mut s: &str) -> &str {
     'again: loop {
         s = s.trim_start_matches([',', ' ']);
         for l in LEAD {
@@ -26,7 +28,7 @@ fn strip_lead(mut s: &str) -> &str {
     }
 }
 
-fn strip_tail(mut s: &str) -> &str {
+pub(crate) fn strip_tail(mut s: &str) -> &str {
     'again: loop {
         s = s.trim_end_matches([',', ' ', '.', '!', '?']);
         for l in TAIL {
@@ -48,6 +50,9 @@ fn strip_tail(mut s: &str) -> &str {
 pub fn named_press(request: &str) -> Option<String> {
     let r = strip_tail(strip_lead(request.trim()));
     let (verb, rest) = r.split_once(' ')?;
+    if [" and ", " then ", ", "].iter().any(|w| rest.contains(w)) {
+        return None;
+    }
     if !["click", "press", "tap", "hit", "select"].iter().any(|v| verb.eq_ignore_ascii_case(v)) {
         return None;
     }
@@ -66,7 +71,9 @@ pub fn named_press(request: &str) -> Option<String> {
         }
     }
     let n = n.trim().trim_matches('"').trim();
-    (!n.is_empty() && n.split_whitespace().count() <= 6).then(|| n.to_string())
+    // "the third button" says which one, not its name.
+    let place = matches!(n.to_ascii_lowercase().as_str(), "first" | "second" | "third" | "fourth" | "fifth" | "last" | "next" | "previous");
+    (!n.is_empty() && !(place && n.len() < rest.trim().len()) && n.split_whitespace().count() <= 6).then(|| n.to_string())
 }
 
 /// Does this sentence ask for something to be done on the PC ("rename my
@@ -94,11 +101,20 @@ fn url_part(text: &str) -> String {
         .collect()
 }
 
+const YT: &str = "https://www.youtube.com/results?search_query=";
+const GO: &str = "https://www.google.com/search?q=";
+
+pub(crate) fn google_url(q: &str) -> String {
+    format!("{GO}{}", url_part(q))
+}
+
+pub(crate) fn youtube_url(q: &str) -> String {
+    format!("{YT}{}", url_part(q))
+}
+
 /// "search youtube for lofi", "play lofi on youtube", "google rust traits":
 /// the results page, without a model.
 fn web_search(raw: &str) -> Option<String> {
-    const YT: &str = "https://www.youtube.com/results?search_query=";
-    const GO: &str = "https://www.google.com/search?q=";
     let low = raw.to_ascii_lowercase();
     // More than one step goes to the model.
     if [" and ", " then ", ", "].iter().any(|w| low.contains(w)) {
@@ -220,6 +236,7 @@ pub fn match_instant(request: &str, center: (i32, i32)) -> Option<Vec<Command>> 
     }
     if r.starts_with("type ") {
         let rest = &raw_no_please[5..];
+        let rest = rest.strip_prefix("in ").or(rest.strip_prefix("out ")).unwrap_or(rest);
         let text = rest.trim();
         let text = text
             .strip_prefix('"')

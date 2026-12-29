@@ -160,14 +160,18 @@ pub fn drag(x1: i32, y1: i32, x2: i32, y2: i32) -> Result<()> {
         HELD.lock().retain(|h| *h != Held::Button(Button::Left));
         return Err(e);
     }
-    let steps = 6;
+    // Drawing apps sample the pointer: a 25 ms stroke arrives as one point.
+    let steps = ((x2 - x1).abs().max((y2 - y1).abs()) / 40).clamp(8, 24);
     let result = (|| {
+        sleep(Duration::from_millis(30));
         for i in 1..=steps {
             let x = x1 + (x2 - x1) * i / steps;
             let y = y1 + (y2 - y1) * i / steps;
             move_to(x, y)?;
-            sleep(Duration::from_millis(4));
+            sleep(Duration::from_millis(8));
         }
+        // Let the app see the end point before the button goes up.
+        sleep(Duration::from_millis(40));
         Ok(())
     })();
     drop(guard);
@@ -305,6 +309,29 @@ pub fn held_keys() -> Vec<Key> {
 /// Type text layout-independently with KEYEVENTF_UNICODE. Newlines and tabs
 /// become Enter and Tab key presses.
 pub fn type_text(text: &str) -> Result<()> {
+    type_with(text, false)
+}
+
+/// As real key presses where the keyboard layout has the character, for apps
+/// that ignore text packets (Blender reads key codes only).
+pub fn type_keys(text: &str) -> Result<()> {
+    type_with(text, true)
+}
+
+/// The key, and whether it needs shift, for a character on the layout of the
+/// app in front. None for characters that need more than shift.
+fn key_for(ch: char) -> Option<(VIRTUAL_KEY, u16, bool)> {
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    let unit = u16::try_from(ch as u32).ok()?;
+    unsafe {
+        let layout = GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), None));
+        let r = VkKeyScanExW(unit, layout);
+        let (v, shift) = ((r as u16 & 0xff) as u32, (r as u16) >> 8);
+        (r != -1 && shift <= 1).then(|| (VIRTUAL_KEY(v as u16), MapVirtualKeyExW(v, MAPVK_VK_TO_VSC, Some(layout)) as u16, shift == 1))
+    }
+}
+
+fn type_with(text: &str, keys: bool) -> Result<()> {
     let mut batch: Vec<INPUT> = Vec::with_capacity(64);
     let flush = |b: &mut Vec<INPUT>| -> Result<()> {
         if !b.is_empty() {
@@ -324,6 +351,18 @@ pub fn type_text(text: &str) -> Result<()> {
                 continue;
             }
             _ => {}
+        }
+        if let Some((v, scan, shift)) = keys.then(|| key_for(ch)).flatten() {
+            // One send per character, so shift is never left down.
+            flush(&mut batch)?;
+            let mut one = vec![key_input(v, scan, KEYBD_EVENT_FLAGS(0)), key_input(v, scan, KEYEVENTF_KEYUP)];
+            if shift {
+                one.insert(0, key_input(VK_SHIFT, 0x2A, KEYBD_EVENT_FLAGS(0)));
+                one.push(key_input(VK_SHIFT, 0x2A, KEYEVENTF_KEYUP));
+            }
+            send(&one)?;
+            sleep(Duration::from_millis(2));
+            continue;
         }
         let mut units = [0u16; 2];
         for u in ch.encode_utf16(&mut units).iter() {
