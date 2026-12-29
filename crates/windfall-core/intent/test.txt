@@ -1,0 +1,113 @@
+# Final check. Never trained on and never used to choose anything. expected | said
+scroll_down | i'd like to see what's under this
+scroll_down | go down the page a little
+scroll_up | bring me back up a bit
+scroll_up | roll the page upwards
+top | bring me to the start of the page
+bottom | go right to the end of this page
+vol_up | bump the sound up a little
+vol_up | i can hardly hear the song
+vol_down | can you make the music softer
+vol_down | way too loud
+vol_set 65 | put the sound at 65 percent
+vol_set 50 | set volume to half
+mute | silence the laptop
+unmute | turn the audio back on
+open word | let's start word
+open pictures | show me the pictures folder
+open figma | i want to use figma
+open steam | please boot up steam
+open task manager | bring up task manager
+open obsidian | get obsidian open
+switch outlook | jump over to outlook
+switch excel | i want to go back to excel
+switch terminal | put the terminal in front
+switch_other | flip to my other window
+minimize | send this window down to the taskbar
+minimize_app slack | put slack out of the way
+maximize | make it as large as the screen
+maximize_app firefox | make firefox full screen
+restore | put this window back to its normal size
+close | shut this window
+close_app paint | i'm finished with paint
+close_app zoom | kill zoom
+snap_left | dock this window on the left
+snap_right | move this to the right side of the screen
+new_tab | start a fresh tab
+close_tab | i'm finished with this tab
+next_tab | show the tab after this one
+prev_tab | go one tab back
+reopen_tab | i closed that tab by accident bring it back
+new_window | give me another window
+back | return to the previous page
+forward | go one page forward
+refresh | this page didn't load right, reload it
+zoom_in | make the writing larger
+zoom_out | shrink the text on this page
+zoom_reset | set the zoom back to normal
+copy | grab the text i selected
+paste | drop what i copied in here
+cut | cut out the selected text
+undo | reverse my last change
+redo | put back what i undid
+select_all | mark the entire document
+save | save my work please
+find | look for something in this document
+play_pause | stop the song for a second
+play_pause | resume the video
+next_track | skip this one
+prev_track | play the last song again
+task_view | show everything i've got open
+show_desktop | clear my screen
+new_desktop | make me a clean desktop
+next_desktop | jump to the next workspace
+prev_desktop | go back to my first desktop
+close_desktop | get rid of this desktop
+screenshot | capture my screen
+start_menu | bring up the start menu
+web electric bikes | search the internet for electric bikes
+web who won the ipl | google who won the ipl
+youtube piano tutorials | show piano tutorials on youtube
+youtube old kishore kumar songs | play old kishore kumar songs on yt
+other | open word and write my resignation letter
+other | what happens if i close this
+other | please don't save anything yet
+other | minimize all windows except chrome
+other | reply to the last message
+other | press the green button
+other | move this file to documents
+other | why won't this page load
+other | turn on night light
+other | download this as an mp3
+other | keep scrolling till you reach the reviews
+other | cut the second sentence
+other | uninstall teams
+other | shut down the pc
+other | center the title
+other | look through my files for the contract
+other | remind me to call mum at 7
+other | good job
+other | share my screen on zoom
+other | change the language to hindi
+other | open the last document i edited
+other | stop the video at two minutes
+other | summarize this article
+other | close the first two tabs
+other | arrange my photos by month
+other | is undo possible in paint
+other | open settings then turn on bluetooth
+other | explain what a tab is
+other | copy the table to my report
+other | put the logo on the first slide
+other | add a column to the sheet
+other | find the cheapest hotel in goa and book it
+other | log in to my bank
+other | draw a house in paint
+other | fill in the form with my details
+other | how loud is my volume
+other | is spotify open
+other | mute sam in the meeting
+other | save the picture on this page
+other | zoom meeting link please
+other | i hate this song but keep it
+other | the window is broken in my room

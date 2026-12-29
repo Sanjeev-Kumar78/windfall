@@ -100,6 +100,50 @@ fail press #9: stale_target
 screen unchanged
 ```
 
+## Windfall's own request model
+
+A request that is not a fixed phrase goes to a small model inside the `.exe`
+(`windfall-core/src/intent.rs`). It understands plain English and Hindi (in
+either script). It picks one of 64 commands and copies the name, text or search
+words from the request. It cannot write commands of its own. The safety gate
+checks its commands like all others.
+
+- **Simple steps:** "open notepad and type hello" runs as up to four steps. Every
+  step must be clear, or the planner gets the whole request.
+- **Ideas:** `intent/words.txt` groups words with one meaning. "Dismiss", "shut"
+  and "बंद" are all "close", so new wordings work without new patterns.
+- **Learning from use:** when the planner solves a request with one plain
+  command, Windfall learns that wording. It uses it at once if its own best guess
+  agreed, otherwise after a second similar request. It drops a lesson that makes
+  its answers to the built-in check phrases worse. It never learns closing,
+  editing, typing or clicking by itself.
+- **Corrections:** say "that was wrong" within two minutes, and that wording goes
+  to the planner from then on.
+- **Your data:** lessons stay on your PC in `learned_phrases.txt` in Windfall's
+  data folder. `windfall learned` lists them, and `windfall learned --forget`
+  deletes them with everything else learned. Turn learning off
+  with `replay = false` under `[learn]`.
+
+To teach it new wording, add patterns to `crates/windfall-core/intent/train.txt`
+and train again (about 40 s on the processor). It also learns from two public
+datasets, which are not in this repository. Download them as
+`intent/prepare.py` describes, then:
+
+```
+python crates/windfall-core/intent/prepare.py FOLDER
+cargo run --release -p windfall-core --example train_intent -- with FOLDER
+```
+
+Without the datasets, the model is weaker on real speech.
+
+**Sources:** MASSIVE (FitzGerald et al., 2022, with SLURP by Bastianelli et al.,
+2020), CC BY 4.0. CLINC150 (Larson et al., 2019), CC BY 3.0. The labels were
+mapped to Windfall commands, and unclear phrases were left out.
+
+`dev.txt` and `basic_dev.txt` are for choosing settings. `test.txt`,
+`basic_test.txt` and `hindi_test.txt` are the final check: do not train on them
+or tune with them.
+
 ## Instant commands (no model)
 
 Everyday requests are built in: no model, no tokens and no screenshot. Polite

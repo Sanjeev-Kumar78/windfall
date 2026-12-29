@@ -188,7 +188,7 @@ fn worker(cfg: Config, cancel_out: Sender<Arc<AtomicBool>>, jobs: Receiver<Job>,
             }
             Job::Task(t) => {
                 // Built-in commands work without any model set up.
-                if agent.planner_name().is_none() && windfall_core::instant::match_instant(&t, (0, 0)).is_none() {
+                if agent.planner_name().is_none() && windfall_core::intent::understand(&t, (0, 0)).is_none() {
                     load(&mut agent, &ui);
                 }
                 ui.send(Msg::Busy(true));

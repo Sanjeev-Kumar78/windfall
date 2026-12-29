@@ -23,7 +23,10 @@ fn element<'a>(cx: &'a TurnCtx, id: u32) -> Result<&'a Element> {
 /// Physical point for a target.
 pub fn point(cx: &TurnCtx, t: &Target) -> Result<(i32, i32)> {
     match t {
-        Target::Point(x, y) => cx.map.to_screen(*x, *y).map_err(|e| anyhow!("{e}")),
+        // Some models fall back to the 0-1000 scale they were trained on.
+        Target::Point(x, y) => cx.map.to_screen(*x, *y).map_err(|e| {
+            anyhow!("{e}. X Y are pixels of the screenshot (X 0-{}, Y 0-{}), not a 0-1000 scale: convert and try again", cx.map.image_w - 1, cx.map.image_h - 1)
+        }),
         Target::Element(id) => Ok(element(cx, *id)?.rect.center()),
     }
 }
@@ -65,7 +68,7 @@ fn make_way(x: i32, y: i32) -> Result<()> {
 fn is_stale_point_target(expected: Option<&WindowInfo>, actual: Option<&WindowInfo>) -> Option<String> {
     let exp = expected?;
     let act = actual?;
-    if act.pid == exp.pid || act.is_windfall() || exp.is_windfall() {
+    if act.hwnd == exp.hwnd || winlist::belongs(act.hwnd, exp.hwnd) || winlist::belongs(exp.hwnd, act.hwnd) || act.is_windfall() || exp.is_windfall() {
         return None;
     }
     // Taskbar / Start / desktop shell popups are often owned by explorer.exe.
@@ -116,10 +119,17 @@ pub fn execute(cmd: &Command, cx: &TurnCtx) -> Result<String> {
         target_ok(cx)?;
     }
     let drive = cx.mode == Mode::Drive;
-    let pid = cx.target.map(|t| t.pid).unwrap_or(0);
+    // The exact window: its process may run other windows of the same app.
+    let win = cx.target.map(|t| t.hwnd).unwrap_or(0);
+    let user = if drive { None } else { crate::focus::user_window() };
+    // Opening or restoring a window may show it; pressing and typing may not.
+    let shows = matches!(cmd, Command::Open { .. } | Command::Reveal { .. } | Command::Switch { .. } | Command::Window { .. });
+    let keep_front = if drive || shows { user.clone() } else { crate::focus::other_front(win) };
+    crate::focus::acting();
     if drive {
         hooks::set_watch(true);
     }
+    let mut opened = None;
     let r = (|| -> Result<String> {
         match cmd {
             Command::Click { at: Target::Element(id), button: Button::Left, count: 1 } if !drive => {
@@ -142,17 +152,15 @@ pub fn execute(cmd: &Command, cx: &TurnCtx) -> Result<String> {
                 // Automation (many apps ignore posted mouse clicks), looking
                 // through Windfall's own panel. Posted clicks are the fallback.
                 if *button == Button::Left && *count == 1 {
-                    if let Some((child, w)) = winlist::target_at(x, y) {
-                        if w.pid == pid {
-                            match uia::press_at(x, y, child.0 as isize, pid) {
-                                Ok(r) => return Ok(r),
-                                Err(e) if e.to_string().contains("password") => return Err(e),
-                                Err(_) => {}
-                            }
+                    if let Some((child, _)) = winlist::within(win, x, y) {
+                        match uia::press_at(x, y, child.0 as isize, win) {
+                            Ok(r) => return Ok(r),
+                            Err(e) if e.to_string().contains("password") => return Err(e),
+                            Err(_) => {}
                         }
                     }
                 }
-                background::click(x, y, *button, *count, pid)?;
+                background::click(x, y, *button, *count, win)?;
                 Ok("click message sent (no pressable control there to confirm; look again)".into())
             }
             Command::Move { x, y } => {
@@ -173,8 +181,22 @@ pub fn execute(cmd: &Command, cx: &TurnCtx) -> Result<String> {
                 if !drive {
                     bail!("drag needs Drive mode");
                 }
-                overlay::show(Shape::Arrow { x1: ax, y1: ay, x2: bx, y2: by, label: "drag".into() }, Some(Duration::from_millis(1400)));
+                let area = Rect::new(ax.min(bx) - 6, ay.min(by) - 6, (ax - bx).abs() + 12, (ay - by).abs() + 12);
+                let before = windfall_win::capture::capture(area).ok();
                 input::drag(ax, ay, bx, by)?;
+                let start = std::time::Instant::now();
+                // A stroke, a selection, a slider: each leaves a mark on its path.
+                while let Some(b) = &before {
+                    match windfall_win::capture::capture(area) {
+                        Ok(a) if a.rgba == b.rgba => {}
+                        _ => break,
+                    }
+                    if start.elapsed() > Duration::from_millis(350) {
+                        bail!("nothing changed on screen between those points; look where the canvas or handle really is, and that the right tool is selected");
+                    }
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                overlay::show(Shape::Arrow { x1: ax, y1: ay, x2: bx, y2: by, label: "drag".into() }, Some(Duration::from_millis(700)));
                 Ok("ok".into())
             }
             Command::Scroll { x, y, dir, notches } => {
@@ -192,14 +214,13 @@ pub fn execute(cmd: &Command, cx: &TurnCtx) -> Result<String> {
                     windfall_core::command::ScrollDir::Left => 2,
                     windfall_core::command::ScrollDir::Right => 3,
                 };
-                match uia::scroll_at(x, y, d, *notches, pid) {
+                match scroll_in(win, x, y, d, *notches) {
                     Ok(r) => Ok(r),
                     Err(e) if e.to_string().contains("did not change") => {
                         Err(anyhow!("the app did not scroll there; try scrolling over the main content, or Drive mode"))
                     }
-                    Err(e) if e.to_string().contains("another window is covering") => Err(e),
                     Err(_) => {
-                        background::scroll(x, y, *dir, *notches, pid)?;
+                        background::scroll(x, y, *dir, *notches, win)?;
                         Ok("wheel message sent (this app has no scroll control to confirm; look again)".into())
                     }
                 }
@@ -218,8 +239,19 @@ pub fn execute(cmd: &Command, cx: &TurnCtx) -> Result<String> {
                 let (x, y) = el.rect.center();
                 mark(x, y, &label);
                 if el.patterns.iter().any(|p| p == "value") {
-                    let r = uia::act(*id, Action::SetValue, text)?;
+                    // A final \n means Enter: as part of the value it does nothing.
+                    let line = text.trim_end_matches(['\n', '\r']);
+                    let enter = line.len() < text.len() && !line.contains('\n');
+                    let r = uia::act(*id, Action::SetValue, if enter { line } else { text })?;
                     if r.starts_with("value set") {
+                        if enter {
+                            let key = [windfall_core::command::Key("enter".into())];
+                            match cx.target {
+                                Some(t) if !drive => press_in(t, &key, Some(*id))?,
+                                _ => input::press(&key).map(|_| String::new())?,
+                            };
+                            return Ok("value set, Enter sent".into());
+                        }
                         return Ok(r);
                     }
                 } else if drive {
@@ -277,12 +309,12 @@ pub fn execute(cmd: &Command, cx: &TurnCtx) -> Result<String> {
                         // The centre may be a divider (split views): try the halves too.
                         let (x, y) = t.rect.center();
                         for px in [x, x - t.rect.w / 4, x + t.rect.w / 4] {
-                            if let Ok(r) = uia::scroll_at(px, y, dir, 6, pid) {
+                            if let Ok(r) = scroll_in(win, px, y, dir, 6) {
                                 return Ok(r);
                             }
                         }
                     }
-                    background::press(t.handle(), keys)
+                    press_in(t, keys, None)
                 }
             }
             Command::PressElement { id } => {
@@ -322,11 +354,14 @@ pub fn execute(cmd: &Command, cx: &TurnCtx) -> Result<String> {
                 Ok("released".into())
             }
             Command::Open { name } => {
-                let o = launch::open(name)?;
+                // Someone is typing in another window: open behind it.
+                let o = if user.is_some() { launch::open_behind(name)? } else { launch::open(name)? };
                 Ok(match o.window {
                     Some(w) => {
                         // Later actions go to this window, whatever floats above it.
                         crate::observe::pin(Some(w.hwnd));
+                        crate::focus::use_window(&w);
+                        opened = Some(w.hwnd);
                         format!("opened {}: window \"{}\" is showing", o.what, w.title.chars().take(60).collect::<String>())
                     }
                     None => format!("opened {}", o.what),
@@ -343,7 +378,41 @@ pub fn execute(cmd: &Command, cx: &TurnCtx) -> Result<String> {
     if drive {
         hooks::set_watch(false);
     }
+    crate::focus::give_back(keep_front, opened.or(cx.target.map(|t| t.hwnd)));
     r
+}
+
+/// Send keys to a window that may be behind others. Chromium windows (browsers,
+/// Electron apps) drop keys while they are inactive, so such a window gets the
+/// focus for a moment, in a pause of the user's typing; `execute` then hands
+/// the focus back.
+fn press_in(t: &WindowInfo, keys: &[windfall_core::command::Key], field: Option<u32>) -> Result<String> {
+    let behind = !winlist::foreground().is_some_and(|f| winlist::belongs(f.hwnd, t.hwnd));
+    if !(behind && t.class.starts_with("Chrome_WidgetWin")) {
+        return background::press(t.handle(), keys);
+    }
+    let start = std::time::Instant::now();
+    while winlist::tick().wrapping_sub(winlist::last_input()) < 350 && start.elapsed() < Duration::from_millis(1500) {
+        if hooks::stop_requested() {
+            bail!("stopped by the user (Esc twice)");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    if !winlist::activate(t.handle()) {
+        bail!("Windows did not let this window take the key; press its button instead");
+    }
+    std::thread::sleep(Duration::from_millis(60));
+    if let Some(id) = field {
+        let _ = uia::act(id, Action::Focus, "");
+    }
+    let r = background::press(t.handle(), keys);
+    std::thread::sleep(Duration::from_millis(90));
+    r
+}
+
+fn scroll_in(win: isize, x: i32, y: i32, dir: u8, notches: u8) -> Result<String> {
+    let (child, _) = winlist::within(win, x, y).ok_or_else(|| anyhow!("that point is outside the window in use"))?;
+    uia::scroll_at(x, y, dir, notches, child.0 as isize, win)
 }
 
 /// Bring a window to the front by app or title (no keys: Background mode
@@ -369,19 +438,21 @@ fn task_view(keys: &[windfall_core::command::Key]) -> Result<String> {
 }
 
 fn switch_to(name: &str, current: Option<&WindowInfo>, drive: bool) -> Result<String> {
+    let mut same = Vec::new();
     let w = if name.trim().is_empty() {
         winlist::app_windows()
             .into_iter()
             .find(|w| current.map_or(true, |c| c.hwnd != w.hwnd) && !winlist::is_floating(w))
             .ok_or_else(|| anyhow!("there is no other window to switch to"))?
     } else {
-        match winlist::find_window(name) {
+        same = winlist::find_windows(name);
+        match same.first().cloned() {
             Some(w) => w,
             None => {
                 let open: Vec<String> = winlist::app_windows()
                     .iter()
                     .take(8)
-                    .map(|w| format!("{} \"{}\"", w.exe.trim_end_matches(".exe"), w.title.chars().take(40).collect::<String>()))
+                    .map(|w| format!("W{} {} \"{}\"", winlist::number(w), w.exe.trim_end_matches(".exe"), w.title.chars().take(40).collect::<String>()))
                     .collect();
                 bail!("no open window matches \"{name}\". Open windows: {}. Use open \"{name}\" to start it", open.join("; "));
             }
@@ -408,6 +479,7 @@ fn switch_to(name: &str, current: Option<&WindowInfo>, drive: bool) -> Result<St
         activated
     };
     crate::observe::pin(Some(w.hwnd));
+    crate::focus::use_window(&w);
     // The name may be a tab of this window rather than the window itself
     // ("New tab - Personal - Microsoft Edge" while another tab is shown).
     let tab = tab_part(name, &w.title).map(|t| select_tab(&w, &t));
@@ -421,6 +493,11 @@ fn switch_to(name: &str, current: Option<&WindowInfo>, drive: bool) -> Result<St
         Some(Ok(t)) => out.push_str(&format!("; selected tab \"{t}\"")),
         Some(Err(e)) => out.push_str(&format!("; {e}")),
         None => {}
+    }
+    // Several copies fit the name: say which one this is and how to pick another.
+    if same.len() > 1 {
+        let others: Vec<String> = same.iter().skip(1).take(4).map(|o| format!("W{} \"{}\"", winlist::number(o), o.title.chars().take(40).collect::<String>())).collect();
+        out.push_str(&format!("; {} windows fit that name, this is W{}; the others: {}", same.len(), winlist::number(&w), others.join(", ")));
     }
     Ok(out)
 }
@@ -495,13 +572,17 @@ mod tests {
         let err = is_stale_point_target(Some(&paint), Some(&chrome)).expect("must reject different app");
         assert!(err.contains("stale_target"));
         assert!(err.contains("chrome.exe"));
+        // Another window of the same app (one process) is not the target either.
+        let other = WindowInfo { hwnd: 999, ..chrome.clone() };
+        assert!(is_stale_point_target(Some(&chrome), Some(&other)).is_some());
     }
 }
 
 /// Long text goes through the clipboard (restored afterwards) in Drive mode.
 fn type_plain(text: &str, drive: bool, target: Option<&WindowInfo>) -> Result<String> {
     if drive {
-        if text.chars().count() > 400 && !text.contains('\n') {
+        let by_key = target.is_some_and(|t| t.exe == "blender.exe");
+        if text.chars().count() > 400 && !text.contains('\n') && !by_key {
             let saved = windfall_win::clipboard::get_text();
             windfall_win::clipboard::set_text(text)?;
             input::press(&windfall_core::command::parse_combo("ctrl+v").map_err(|e| anyhow!(e))?)?;
@@ -511,7 +592,19 @@ fn type_plain(text: &str, drive: bool, target: Option<&WindowInfo>) -> Result<St
             }
             return Ok("pasted".into());
         }
-        input::type_text(text)?;
+        // Typed text shows somewhere in the window; if not, no field had the focus.
+        let area = target.map(|t| t.rect).filter(|r| !r.is_empty() && text.trim().chars().count() > 2);
+        let before = area.and_then(|r| windfall_win::capture::capture(r).ok());
+        if by_key { input::type_keys(text)? } else { input::type_text(text)? };
+        if let (Some(r), Some(b)) = (area, before) {
+            let start = std::time::Instant::now();
+            while windfall_win::capture::capture(r).is_ok_and(|a| a.rgba == b.rgba) {
+                if start.elapsed() > Duration::from_millis(700) {
+                    bail!("nothing changed on screen while typing, so no text field had the focus; click into the right one first");
+                }
+                std::thread::sleep(Duration::from_millis(40));
+            }
+        }
     } else {
         let t = target.ok_or_else(|| anyhow!("no target window"))?;
         background::type_text(t.handle(), text)?;

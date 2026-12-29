@@ -4488,7 +4488,7 @@ checksum = "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f"
 
 [[package]]
 name = "windfall"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4512,7 +4512,7 @@ dependencies = [
 
 [[package]]
 name = "windfall-agent"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4528,7 +4528,7 @@ dependencies = [
 
 [[package]]
 name = "windfall-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "directories",
@@ -4539,7 +4539,7 @@ dependencies = [
 
 [[package]]
 name = "windfall-llm"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4551,7 +4551,7 @@ dependencies = [
 
 [[package]]
 name = "windfall-win"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "crossbeam-channel",

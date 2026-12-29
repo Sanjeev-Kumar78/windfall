@@ -21,13 +21,12 @@ fn post(h: HWND, msg: u32, w: usize, l: LPARAM) -> Result<()> {
     Ok(())
 }
 
-/// Post a click at a physical point; the window under it must belong to `target_pid`.
-pub fn click(x: i32, y: i32, button: Button, count: u8, target_pid: u32) -> Result<()> {
-    // Look through Windfall's own panel and overlay: the model never sees them.
-    let Some((h, root)) = winlist::target_at(x, y) else { bail!("no window at {x},{y}") };
-    if root.pid != target_pid {
-        bail!("the point is over another app ({}); background mode only acts in the target app", root.exe);
-    }
+/// Post a click at a physical point of the window `target` (or its menu or
+/// dialog), whatever covers it.
+pub fn click(x: i32, y: i32, button: Button, count: u8, target: isize) -> Result<()> {
+    let Some((h, _)) = winlist::within(target, x, y) else {
+        bail!("that point is outside the window in use; background mode only acts in that window (switch to another one first)")
+    };
     let mut p = POINT { x, y };
     unsafe {
         let _ = ScreenToClient(h, &mut p);
@@ -47,11 +46,8 @@ pub fn click(x: i32, y: i32, button: Button, count: u8, target_pid: u32) -> Resu
     Ok(())
 }
 
-pub fn scroll(x: i32, y: i32, dir: ScrollDir, notches: u8, target_pid: u32) -> Result<()> {
-    let Some((h, r)) = winlist::target_at(x, y) else { bail!("no window at {x},{y}") };
-    if r.pid != target_pid {
-        bail!("the point is not over the target app");
-    }
+pub fn scroll(x: i32, y: i32, dir: ScrollDir, notches: u8, target: isize) -> Result<()> {
+    let Some((h, _)) = winlist::within(target, x, y) else { bail!("that point is outside the window in use") };
     let delta = (WHEEL_DELTA as i32 * notches as i32) as i16;
     let (msg, d) = match dir {
         ScrollDir::Up => (WM_MOUSEWHEEL, delta),
@@ -66,7 +62,7 @@ pub fn scroll(x: i32, y: i32, dir: ScrollDir, notches: u8, target_pid: u32) -> R
 /// The window that should get keys: the target thread's focus window, only if
 /// it actually belongs to `target` (never leak keys into a sibling tab/window
 /// sharing the same UI thread).
-fn key_window(target: HWND) -> HWND {
+pub fn key_window(target: HWND) -> HWND {
     unsafe {
         let tid = GetWindowThreadProcessId(target, None);
         let mut gi = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };

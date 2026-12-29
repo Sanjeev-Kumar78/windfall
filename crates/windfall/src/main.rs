@@ -72,7 +72,7 @@ enum Cmd {
         #[arg(long)]
         deep: bool,
     },
-    /// List what Windfall learned on this PC (lessons, recipes, app maps); --forget deletes it all.
+    /// List what Windfall learned on this PC (lessons, wordings, recipes, app maps); --forget deletes it all.
     Learned {
         #[arg(long)]
         forget: bool,
@@ -606,7 +606,8 @@ fn learned(forget: bool) -> Result<()> {
         let _ = std::fs::remove_dir_all(dir.join("apps"));
         let _ = std::fs::remove_file(dir.join("recipes.jsonl"));
         let _ = std::fs::remove_file(dir.join("lessons.jsonl"));
-        println!("Forgot all lessons, app maps and recipes.");
+        let _ = std::fs::remove_file(windfall_core::intent::learned_file(&dir));
+        println!("Forgot all lessons, wordings, app maps and recipes.");
         return Ok(());
     }
     if let Some(s) = windfall_agent::housekeeping::insights_summary() {
@@ -617,6 +618,11 @@ fn learned(forget: bool) -> Result<()> {
     for l in &ls {
         let state = if l.retired { " · retired" } else { "" };
         println!("  #{:<3} [{}] {} · used {} · {}✓ {}✗{state} · {}", l.id, l.source, l.app, l.uses, l.wins, l.losses, l.text);
+    }
+    let words = std::fs::read_to_string(windfall_core::intent::learned_file(&dir)).unwrap_or_default();
+    println!("Wordings ({}):", words.lines().count());
+    for l in words.lines().rev().take(30) {
+        println!("  {}", l.strip_prefix("? ").map_or(l.to_string(), |l| format!("{l} (seen once, not used yet)")));
     }
     println!("App maps ({}):", dir.join("apps").display());
     if let Ok(rd) = std::fs::read_dir(dir.join("apps")) {

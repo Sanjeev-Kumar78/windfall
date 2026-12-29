@@ -1,0 +1,33 @@
+# Plain requests used to choose settings (basic_test.txt and hindi_test.txt are the final check).
+type "good night" | write good night
+type "9876" | enter the number 9876
+press esc | press the escape key
+press down | push the down arrow
+click Download | tap on Download
+open "https://rust-lang.org" | browse to rust-lang.org
+press ctrl+b | turn this bold
+open "word"; type "dear sir" | start word and type dear sir
+press ctrl+a; press ctrl+x | select all then cut it
+type "tea and coffee" | type tea and coffee
+volume up; press playpause | increase the sound and play the music
+press f5; scroll 640 360 down 5 | reload the page, then go down
+window minimize | make this window go away for a moment
+press ctrl+w | get this tab off my screen
+open "spotify" | i'd love you to run spotify
+switch "notepad" | head back to notepad
+press ctrl+s | please store this document
+press shift+win+s | photograph the screen
+volume down | the audio should be softer
+none | write an email to my teacher
+none | open chrome and order a pizza
+none | type hi and send it to mom
+none | press the third button
+none | never close this
+none | draw a circle in paint
+press ctrl+t | एक नया टैब खोल दो
+volume down | आवाज़ थोड़ी धीमी करो
+open "calculator" | calculator open kar do
+press f5 | page refresh kar do
+window maximize | विंडो बड़ी कर दो
+none | पापा को मैसेज भेजो
+none | ise band mat karo

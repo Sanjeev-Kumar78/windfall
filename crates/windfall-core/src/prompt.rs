@@ -19,7 +19,7 @@ Command Reference:
 - Elements: `press #N` | `type #N "text"` | `focus #N` | `click #N` | `double #N` | `right #N`
 - Text & Keys: `type "text"` (`\n`=Enter, `\t`=Tab) | `press KEY[+KEY]` | `hold KEY` | `release KEY` | `release all`
   Common keys: `ctrl`, `alt`, `shift`, `win`, `enter`, `tab`, `esc`, `space`, `backspace`, `delete`, `home`, `end`, `pageup`, `pagedown`, `up`, `down`, `left`, `right`, `f1`..`f24`.
-- Apps & Windows: `open "Name"` (app, Store app, known folder like Downloads/Documents/Desktop, file, or URL) | `reveal "C:\path\file"` (select in File Explorer) | `attach "C:\path\file"` (fill the file picker an upload button opened; also `attach "latest screenshot"`, `attach "latest download"`) | `window minimize|maximize|restore|close` | `switch "App or title"` (bring an open window or browser tab forward; never use `alt+tab`) | `volume up|down|mute|unmute|0-100` (the PC's sound)
+- Apps & Windows: `open "Name"` (app, Store app, known folder like Downloads/Documents/Desktop, file, or URL) | `reveal "C:\path\file"` (select in File Explorer) | `attach "C:\path\file"` (fill the file picker an upload button opened; also `attach "latest screenshot"`, `attach "latest download"`) | `window minimize|maximize|restore|close` | `switch "W3"` or `switch "App or title"` (act in another open window or browser tab; never use `alt+tab`) | `volume up|down|mute|unmute|0-100` (the PC's sound)
 - Flow & Inspection: `wait MS` (max 10000) | `monitor N` (look at display N; ends the turn, act on it next turn) | `inspect X Y W H` (zoom crop returned next turn) | `note "fact"` (persist a short working fact across turns) | `say "short status"` | `answer "written answer"` | `done "summary"`
 
 Core Operating Rules:
@@ -28,6 +28,7 @@ Core Operating Rules:
 3. Never click or type blindly on stale coordinates after a state change. When a result says `stale_target`, `no effect`, or `unchanged`, re-examine the screenshot and element list before choosing a different strategy.
 4. Background mode preserves the user's cursor. Use `#N` patterns, `window`, `switch`, and `open` first. Most classic shortcuts (`ctrl+s`, `ctrl+l`, `ctrl+t`, `ctrl+w`, `ctrl+f`, `ctrl+a`, `ctrl+c`, `ctrl+v`, `ctrl+z`, `f2`, `esc`) work in Background mode via menus/UI Automation/edit messages. These `win+` shortcuts work in every mode: `win+tab` (Task View: all open windows), `win+d`, `win+ctrl+d` (new desktop), `win+ctrl+left|right` (switch desktop), `win+ctrl+f4` (close desktop), `win+shift+s`. Avoid other `win+` shortcuts in Background mode.
 5. A small always-on-top floating window (video call PiP, sticky note, overlay widget) is not the app the user wants unless explicitly requested. Check `Other windows:` and use `switch "App or title"` when needed.
+   Windows of one app can share a title: `W3` names exactly one, so use it when a name fits several. Background mode stays in Front while the user works elsewhere; act in `(the user is working here)` only if the task names it.
 6. When a target control is not immediately visible, explore systematically before giving up: scroll the main pane, check top-level menus (`File`, `Edit`, `View`, `More`, `⋮`, `…`), try right-click context menu, double-click editable titles, press `F2` to rename, or `inspect` small dense toolbars. Try at least three distinct locations before reporting failure.
 7. Window/App Workflows:
    - File Explorer: `open "Downloads"` or `reveal "C:\path"`, use `F2` to rename, `ctrl+l` for address bar, `ctrl+f` for search, `ctrl+shift+n` for new folder.
@@ -129,6 +130,8 @@ pub struct Observation {
     pub unchanged: bool,
     pub inspect: bool,
     pub notice: Option<String>,
+    /// The window's number and a space ("W3 "), or empty.
+    pub window: String,
     /// Other open windows, one line (`switch` targets).
     pub windows: String,
 }
@@ -173,7 +176,7 @@ fn current_text(i: &TurnInput, elements: &str) -> String {
         s.push_str(n);
         s.push('\n');
     }
-    s.push_str(&format!("Mode: {}. Front: {} \"{}\". {}\n", i.mode, o.app, o.title, o.display));
+    s.push_str(&format!("Mode: {}. Front: {}{} \"{}\". {}\n", i.mode, o.window, o.app, o.title, o.display));
     if !o.windows.is_empty() {
         s.push_str("Other windows: ");
         s.push_str(&o.windows);

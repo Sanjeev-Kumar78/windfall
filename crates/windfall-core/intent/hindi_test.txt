@@ -1,0 +1,36 @@
+# The same kind of check in Hindi, also written in English letters. Final check only.
+press ctrl+t | नया टैब खोलिए
+press ctrl+w | इस टैब को बंद कर दीजिए
+window minimize | विंडो को छोटा कर दो
+open "chrome" | chrome खोल दीजिए
+scroll 640 360 down 5 | पेज नीचे करो
+press shift+win+s | स्क्रीनशॉट ले लो
+press ctrl+s | फ़ाइल सेव कर दो
+none | मेरे बॉस को ईमेल लिखो
+none | विंडो बंद मत करो
+open "notepad" | notepad khol do
+press ctrl+t | naya tab kholo
+press ctrl+w | ye tab band kar do
+volume up | awaaz badhao
+scroll 640 360 down 5 | neeche scroll karo
+none | mummy ko message bhejo
+volume 50 | वॉल्यूम 50 पर करो
+volume mute | आवाज़ बंद कर दीजिए
+press f5 | पेज दोबारा लोड करो
+press alt+left | पिछले पेज पर जाओ
+press ctrl+z | आखिरी बदलाव वापस लो
+press ctrl+c | इसे कॉपी कर लो
+press nexttrack | ये गाना बदल दो
+window close | खिड़की बंद कर दो
+open "spotify"; press playpause | spotify खोलो और गाना चलाओ
+none | मम्मी को फोन लगाओ
+none | मेरे लिए टिकट बुक करो
+switch "chrome"; window close | chrome band karo
+press shift+win+s | screenshot lo
+press playpause | gaana roko
+press ctrl+s | file save karo
+press alt+left | wapas jao
+volume down | awaaz thodi kam karo
+press ctrl+v | yahan paste karo
+none | is file ko delete kar do
+none | tab band mat karo

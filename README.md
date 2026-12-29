@@ -73,6 +73,9 @@ Supported local servers: **Ollama**, **LM Studio**, and any **OpenAI-compatible 
 - **Background mode:** Windfall uses UI Automation patterns and window messages. Your pointer does not move.
 - **Root-verified keyboard routing:** Windfall checks that the target focus window belongs to the target root window before it posts keys. Posted keys do not leak to sibling windows on the same UI thread.
 - **Non-stealing switch:** In Background mode, `switch` pins the target window without stealing focus when you work in another window.
+- **One window per task:** In Background mode, a task stays in its own window while you work in others. If that window closes, Windfall does not continue in a different window that you use.
+- **Several windows of one app:** Each open window has a number, such as `W3`. Use `switch "W3"` when two windows have the same name.
+- **Own request model:** Windfall has a small model of its own (1 MB, in the `.exe`). It understands plain English and Hindi requests, such as "make it a bit louder" or "open notepad and type hello", without a network, a key or tokens. It learns your wording as you use it. It asks your main model when it is not sure. It was trained on phrases written for Windfall and on [MASSIVE](https://huggingface.co/datasets/AmazonScience/massive) (CC BY 4.0) and [CLINC150](https://huggingface.co/datasets/clinc/clinc_oos) (CC BY 3.0), adapted.
 - **Quick Actions bar:** One-click buttons in the panel run fast tasks (`Sound`, `Downloads`, `Snap L`, `Snap R`, `Clear`) without a model call.
 - **Quadrant window snapping:** Use `window snap tl|tr|bl|br` to tile windows into exact quarter-screen quadrants, or `left|right|top|bottom|center`.
 - **Set-of-Marks screenshots:** Windfall draws `#N` badges on up to 40 interactive controls inside the screenshot.
@@ -178,7 +181,7 @@ When you finish testing, delete `C:\wf-target` to free disk space.
 
 4. Press `Ctrl+Alt+Space` at any time to open or focus the panel.
 5. Select **Preview**, **Background**, **Drive** (if enabled), or **Guide**.
-6. Type a task. Example: `open Downloads and sort by date modified`.
+6. Type a task. Example: `open Downloads and sort by date modified`. Simple requests such as `open calculator and type 12+30` need no API key.
 7. To stop Windfall immediately, press **Esc** twice or press **Pause**.
 
 ### Run the offline demo
@@ -199,7 +202,7 @@ windfall demo
 | `windfall explore "Settings" --deep` | Maps an app's controls, tabs, and menus. |
 | `windfall windows --find chrome` | Lists open windows and shows the `switch` target. |
 | `windfall teach "my invoices are in D:\\Invoices"` | Saves a lesson for future tasks. |
-| `windfall learned` | Shows saved lessons, recipes, and app maps. |
+| `windfall learned` | Shows saved lessons, learned wordings, recipes, and app maps. |
 | `windfall learned --forget` | Deletes all learned data. |
 | `windfall decide-stats` | Shows Gemini Decision accuracy and latency. |
 | `windfall decide-check "open a new tab"` | Tests Gemini Decision on the front window. |
@@ -315,10 +318,10 @@ Example JSON config:
 | Tool | Action |
 |---|---|
 | `windfall_observe` | Returns a screenshot and `#N` controls. Supports `screenshot=false`, `region=[x,y,w,h]`, and `delta=true`. |
-| `windfall_act` | Runs command lines through the safety gate. Supports `observe=true`, `delta=true`, and local `expect` checks. |
+| `windfall_act` | Runs command lines through the safety gate. Plain requests such as `make it a bit louder` also work. Supports `observe=true`, `delta=true`, and local `expect` checks. |
 | `windfall_explore` | Maps an app's controls (`deep=true` opens tabs and menus in Background mode). |
 | `windfall_open` | Opens an app, Store app, known folder, file, or URL. |
-| `windfall_run_task` | Hands a complete goal to Windfall's configured planner. |
+| `windfall_run_task` | Hands a complete goal to Windfall's configured planner. Simple requests need no planner. |
 | `windfall_set_mode` | Changes mode (`dry-run`, `background`, `drive`, `guide`). Drive requires `allow_drive = true`. |
 | `windfall_stop` | Stops active work, clears cached state, and releases held keys. |
 
@@ -374,7 +377,7 @@ git push origin v1.0.0
 
 | Crate | Purpose |
 |---|---|
-| `windfall-core` | Command grammar, coordinate mapping, safety gate, prompts, instant commands, config. |
+| `windfall-core` | Command grammar, coordinate mapping, safety gate, prompts, instant commands, own request model, config. |
 | `windfall-llm` | Streaming HTTP clients (Anthropic, OpenAI, Gemini, Ollama, OpenAI-compatible), fallbacks, Gemini Decision 2, STT. |
 | `windfall-win` | Win32 capture (`BitBlt` / `PrintWindow`), offline `Windows.Media.Ocr`, UI Automation, input, hooks, overlay, launcher, credentials, speech. |
 | `windfall-agent` | Observe/plan/gate/execute loop, Set-of-Marks badges, app maps, lessons, recipes, housekeeping. |
@@ -384,7 +387,10 @@ git push origin v1.0.0
 
 ## Known limits
 
-- **Automated tests:** 73 passing unit and integration tests (plus 2 opt-in ignored live tests).
+- **Automated tests:** 132 passing unit and integration tests (plus 2 opt-in ignored live tests).
+- **Own request model:** It handles one command or a few simple steps, in English and Hindi. It does not see the screen. Tasks that need the screen go to your main model.
+- **Tasks run one at a time:** Windfall does not run several tasks at once.
+- **Background focus:** Some apps, such as browsers, need the keyboard focus for a moment before keys work. Windfall gives it back, but it can miss a few of your keystrokes.
 - **Admin windows:** Windows blocks a non-admin process from automating elevated windows.
 - **Games and DirectX/OpenGL apps:** Background UI Automation may be ignored. Use Drive mode when needed.
 - **Win+ shortcuts in Background mode:** Windows requires real keyboard input for `Win+` shortcuts. Use `open` or Drive mode.

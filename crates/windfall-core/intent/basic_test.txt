@@ -1,0 +1,102 @@
+# Plain requests, start to finish: the commands Windfall must run, or "none" (ask the planner).
+# Final check only: do not train on it or tune with it. Several steps are joined with "; ".
+type "good morning everyone" | write good morning everyone
+type "my name is Asha" | please type in my name is Asha
+type "see you soon" | enter the text see you soon
+type "salt and pepper" | type salt and pepper
+type "42" | put in the number 42
+press enter | hit enter
+press enter | press the enter key
+press enter | push the return key
+press esc | hit the escape button
+press space | tap the space bar
+press tab | press the tab key once
+press backspace | press the backspace key
+press ctrl+b | make this bold
+press ctrl+i | put it in italics
+press ctrl+u | underline this text
+press ctrl+p | print this page
+press ctrl+p | i would like to print the document
+click Save | click on the Save button
+click Sign in | could you click Sign in for me
+click Next | push the Next button
+click Continue | choose Continue
+open "https://github.com" | go to github.com
+open "https://wikipedia.org" | visit wikipedia.org please
+open "https://news.ycombinator.com" | take me to the site news.ycombinator.com
+open "https://bbc.co.uk" | load bbc.co.uk in the browser
+open "notepad"; type "hello world" | open notepad and type hello world
+open "notepad"; type "salt and pepper" | open notepad and write salt and pepper
+open "calculator"; window snap left | launch calculator then put it on the left side
+press ctrl+a; press ctrl+c | select everything and copy it
+press ctrl+t; open "https://github.com" | open a new tab and go to github.com
+press ctrl+s; window close | save my work and close the window
+volume down; press nexttrack | turn the volume down and skip this song
+type "hello"; press enter | type hello and press enter
+scroll 640 360 down 5; press shift+win+s | scroll down, then take a screenshot
+press ctrl+c; switch "word"; press ctrl+v | copy this, switch to word and paste it
+open "https://www.google.com/search?q=cats+and+dogs" | search for cats and dogs
+open "paint" | i would really like you to open paint
+open "calculator" | would you be so kind as to start the calculator
+open "word" | i was wondering if you could launch word
+open "excel" | let us get excel up on the screen
+open "spotify" | can we have spotify open
+window minimize | tuck this window away for now
+window maximize | let this window take up the entire screen
+window maximize | grow the window to its largest size
+window close | i no longer need this window
+window close | go ahead and shut this window
+press ctrl+w | this tab can go
+press ctrl+w | dismiss the current tab
+press ctrl+t | could i get a fresh tab
+press ctrl+shift+t | get the tab i just shut back
+press ctrl+tab | move on to the following tab
+press f5 | try loading this page once more
+press alt+left | take me to the page i was on before
+press ctrl+home | bring me to the very beginning of this page
+press ctrl+end | carry me down to the end of the page
+scroll 640 360 down 5 | move further down the page
+scroll 640 360 up 2 | go up slightly
+volume up | increase the loudness
+volume up | make the sound stronger
+volume down | bring the noise down
+volume mute | make the computer silent
+volume unmute | let me hear sound again
+volume 30 | fix the volume at 30
+press playpause | halt the music
+press nexttrack | move to the next song please
+press ctrl+z | reverse my last change
+press ctrl+s | store my changes
+press ctrl+= | enlarge the letters on the page
+press ctrl+- | reduce the size of the text
+press ctrl+f | let me look for a word on this page
+press shift+win+s | snap a picture of my screen
+press win+d | get every window out of the way
+press win+tab | let me see each window that is open
+press ctrl+win+d | set up another desktop
+switch "chrome" | return to chrome
+switch "excel" | let me go over to excel
+switch "slack"; window minimize | tuck slack away
+switch "teams"; window close | exit from teams
+open "https://www.google.com/search?q=train+times" | look on the internet for train times
+open "https://www.youtube.com/results?search_query=piano+lessons" | find piano lessons on youtube
+none | write a letter to my landlord
+none | open word and write a letter to my landlord
+none | type hello and send it to Priya
+none | open paint and draw a house
+none | do not type anything
+none | delete all the files in this folder
+none | what does the escape key do
+none | click the second blue link
+none | go to the settings page and turn on dark mode
+none | buy the first item in my cart
+none | reply to the last message
+none | how do i print a page
+none | print twenty copies of my report on both sides
+none | make a table with three columns
+none | shut down the computer
+none | find the cheapest flight and book it
+none | close every tab except this one
+none | open the file i was working on yesterday
+none | scroll down until you see the price
+none | say hello to my friend

@@ -96,8 +96,13 @@ fn picker(target: &WindowInfo) -> Option<(HWND, HWND)> {
         if !unsafe { IsWindowVisible(dlg).as_bool() } {
             continue;
         }
+        let h = dlg.0 as isize;
         let owner = unsafe { GetAncestor(dlg, GA_ROOTOWNER) }.0 as isize;
-        let ours = dlg.0 as isize == target.hwnd || owner == target.hwnd || winlist::info(dlg).is_some_and(|w| w.pid == target.pid);
+        // Another window of the same app may have a picker open too: only a
+        // picker with no owner at all is matched by its process.
+        let ours = winlist::belongs(h, target.hwnd)
+            || winlist::belongs(target.hwnd, h)
+            || (owner == h && winlist::info(dlg).is_some_and(|w| w.pid == target.pid));
         if let Some(edit) = picker_edit(dlg).filter(|_| ours) {
             return Some((dlg, edit));
         }

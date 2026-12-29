@@ -148,7 +148,17 @@ fn pinned() -> Option<WindowInfo> {
 /// The window to act in: the one `switch` chose; else the foreground window,
 /// unless it is ours or a small always-on-top window (a Meet call or video
 /// floating over the screen); else the topmost normal window.
+///
+/// While a task holds a window (Background mode), always that one.
 pub fn target_window() -> Option<WindowInfo> {
+    match crate::focus::now(front_window) {
+        crate::focus::Now::In(w) => Some(w),
+        crate::focus::Now::Lost => None,
+        crate::focus::Now::Free => front_window(),
+    }
+}
+
+fn front_window() -> Option<WindowInfo> {
     if let Some(w) = pinned() {
         return Some(w);
     }
@@ -165,6 +175,7 @@ pub fn target_window() -> Option<WindowInfo> {
 /// One line naming the other open windows, so the model can `switch` to them.
 pub fn other_windows(target: Option<&WindowInfo>, max: usize) -> String {
     let monitors = capture::monitors();
+    let user = crate::focus::user_window().map(|w| w.hwnd);
     let mut out = Vec::new();
     for w in winlist::app_windows() {
         if target.is_some_and(|t| t.hwnd == w.hwnd) || w.title.eq_ignore_ascii_case("PopupHost") {
@@ -183,7 +194,8 @@ pub fn other_windows(target: Option<&WindowInfo>, max: usize) -> String {
                 format!(" [D{d}]")
             }
         };
-        out.push(format!("{} \"{}\"{}", w.exe.trim_end_matches(".exe"), t, tag));
+        let here = if user == Some(w.hwnd) { " (the user is working here)" } else { "" };
+        out.push(format!("W{} {} \"{}\"{}{here}", winlist::number(&w), w.exe.trim_end_matches(".exe"), t, tag));
         if out.len() >= max {
             break;
         }
@@ -260,6 +272,7 @@ pub fn observe(opts: &ObserveOpts) -> Result<Snapshot> {
     if desktop::secure_desktop_active() {
         bail!("secure_desktop: Windows is showing a UAC prompt or the lock screen");
     }
+    crate::focus::follow();
     let fg_target = target_window();
     let monitors = capture::monitors();
     let monitor = match opts.monitor {

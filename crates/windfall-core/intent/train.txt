@@ -1,0 +1,407 @@
+# Training phrases for Windfall's own request model. One pattern per line:
+#   intent | pattern    (a|b) = one of, [x] = optional, <app> <q> = the part to copy, <n> = a number
+# Train again after editing: cargo run --release -p windfall-core --example train_intent
+scroll_down | (scroll|go|move|page) down [a (bit|little)] [more]
+scroll_down | (scroll|move) (further|farther|lower) [down] [the page]
+scroll_down | (go|get) [a (bit|little)] (lower|further down) [on (the|this) page]
+scroll_down | show me (what is|what's|the part) (below|further down|lower down)
+scroll_down | (keep|continue) (scrolling|going) [down]
+scroll_down | let me see (more of (the|this) page|what comes next|the rest [of it]|further down)
+scroll_down | slide [the page] down [a (lot|bit)]
+scroll_down | move the page down
+scroll_down | i want to (read|see) (further|the rest|more below|what is below)
+scroll_down | down a (bit|little|lot)
+scroll_down | scroll [it] [down] (a lot|a bit|some more|a little)
+scroll_up | (scroll|go|move|page) [back] up [a (bit|little)] [more]
+scroll_up | (scroll|move) higher [up] [the page]
+scroll_up | (go|get) [a (bit|little)] (higher|further up) [on (the|this) page]
+scroll_up | show me (what was|what's|what is|the part) (above|further up|higher up)
+scroll_up | (keep|continue) (scrolling|going) up
+scroll_up | slide [the page] up [a (lot|bit)]
+scroll_up | move the page up
+scroll_up | (i missed|let me see) (something above|the part above|what was above)
+scroll_up | up a (bit|little|lot)
+top | (go|scroll|jump|take me|get|move) [back] [all the way] [up] to the (top|beginning|start) [of (the|this) (page|document|file)]
+top | (all the way up|very top|top of the page|back to top)
+top | (show me|i want) the (top|beginning|start) of (the|this) (page|document)
+bottom | (go|scroll|jump|take me|get|move) [all the way] [down] to the (bottom|end|very end) [of (the|this) (page|document|file)]
+bottom | (all the way down|very bottom|bottom of the page|end of the page)
+bottom | (show me|i want) the (bottom|end) of (the|this) (page|document)
+vol_up | (turn|crank|pump|bump) (it|the (volume|sound|music|audio)|this) up [a (bit|little|lot)]
+vol_up | (make|get) (it|the (sound|music|audio|volume)) [a (bit|little|lot)] louder
+vol_up | (raise|increase|boost|up) the (volume|sound|audio) [a (bit|little)]
+vol_up | (i can't|i cannot|i can barely|can't) hear (it|this|anything|the (video|music|sound))
+vol_up | (it's|it is|this is|the (sound|video|music) is) too (quiet|low|soft)
+vol_up | (louder|more (volume|sound)|a (bit|little) louder|speak up)
+vol_up | turn up the (sound|music|audio|volume) [a (bit|little|lot)]
+vol_down | turn (it|the (volume|sound|music|audio)|this) down [a (bit|little|lot)]
+vol_down | (make|get) (it|the (sound|music|audio|volume)) [a (bit|little|lot)] (quieter|softer|less loud)
+vol_down | (lower|decrease|reduce|drop) the (volume|sound|audio) [a (bit|little)]
+vol_down | (it's|it is|this is|that's|the (sound|video|music) is) (too|way too|so) loud
+vol_down | (quieter|less (volume|sound|noise)|a (bit|little) quieter|softer)
+vol_down | turn down the (sound|music|audio|volume) [a (bit|little|lot)]
+vol_down | my ears hurt [turn it down]
+vol_set | (set|put|turn|bring|change|make) the (volume|sound|audio) (to|at) <n> [percent]
+vol_set | (volume|sound) (to|at) <n> [percent]
+vol_set | i want the (volume|sound) at <n> [percent]
+vol_set | (full|max|maximum) volume
+vol_set | (set|put|turn) the (volume|sound) to (max|maximum|full|half)
+vol_set | half volume
+mute | (mute|silence) (it|this|the (sound|audio|volume|pc|computer|laptop)|everything)
+mute | (turn|switch|shut) (off the (sound|audio)|the (sound|audio) off)
+mute | (no|kill the|cut the) (sound|audio)
+mute | (be quiet|go silent|quiet please|make it silent|stop the (sound|noise))
+unmute | (unmute|un mute) (it|this|the (sound|audio|volume|pc|computer|laptop))
+unmute | (turn|switch) (on the (sound|audio)|the (sound|audio) [back] on)
+unmute | (give me|bring) [back] the (sound|audio) [back]
+unmute | (i want|let me have) (sound|audio) again
+open | (open|launch|start|run|load) [up] <app>
+open | (fire|boot|bring|pull|start) up <app>
+open | (open|launch|start) [the] <app> (app|application|program|folder)
+open | (i want to|i need to|let me|let's) (use|open|start|launch) <app>
+open | i (need|want) <app> [open]
+open | (get|take|bring) me [to|into] <app>
+open | (show|give) me [my|the] <app> [folder]
+open | (go|jump) (to|into) [my|the] <app> (app|folder)
+open | (can we|could we) (open|start) <app>
+open | get <app> (running|open|started|going)
+open | <app> (open please|please open|open karo|kholo|chalu karo)
+switch | (switch|change|flip|jump|swap|hop) [over] to <app>
+switch | (go|move|get|take me) back to <app>
+switch | bring <app> (forward|to the front|up front|into view)
+switch | (focus|focus on) [the] <app> [window]
+switch | (show|give) me the <app> window
+switch | put <app> (in front|on top)
+switch | (i want|let me go) back to <app>
+switch_other | (switch|flip|go|jump) to (the other|my other|another|the previous|the last) (window|app)
+switch_other | (switch|swap|change) (windows|apps|window)
+switch_other | (back to|go back to) (the (previous|last)|my (last|previous)|what i was doing) (window|app)
+minimize | (minimize|minimise|shrink|hide|collapse) (this|it|the window|this window|the current window|this app)
+minimize | (put|send) (this|it|the window|this window) (away|down|to the taskbar|in the taskbar)
+minimize | (get|move) (this|this window|it) out of (the|my) way
+minimize_app | (minimize|minimise|hide|shrink|collapse) [the] <app> [window|app]
+minimize_app | (put|send|get) <app> (away|to the taskbar|out of the way|out of my way)
+maximize | (maximize|maximise|enlarge|expand) (this|it|the window|this window|the current window|this app)
+maximize | make (this|it|the window|this window) (bigger|full screen|fullscreen|full size|fill the screen|as big as possible)
+maximize | (full screen|fullscreen) (this|it|please|mode)
+maximize | (fill|use) the (whole|entire) screen
+maximize_app | (maximize|maximise|enlarge|expand) [the] <app> [window|app]
+maximize_app | make <app> (bigger|full screen|fullscreen|full size|fill the screen)
+restore | (restore|un maximize|unmaximize|un minimize) (this|it|the window|this window)
+restore | (make|put) (this|it|the window|this window) (back to normal|normal size|normal again|its normal size|smaller)
+restore | (exit|leave) full screen
+close | (close|quit|exit|shut|kill) (this|it|the window|this window|the current window|this app|the app|this program)
+close | (get rid of|shut down) (this|the|this current) (window|app|program)
+close | i'm (done|finished) with (this|this window|this app|this program)
+close_app | (close|quit|exit|kill|end|stop) [the] <app> [window|app|program]
+close_app | (shut|close) <app> [down]
+close_app | shut down <app>
+close_app | get rid of <app>
+close_app | i'm (done|finished) with <app>
+close_app | i don't need <app> (anymore|any more|now)
+close_app | <app> (band karo|close karo|close kar do)
+snap_left | (snap|put|move|dock|stick|pin|throw) (this|it|the window|this window) [to|on] the left [side|half] [of the screen]
+snap_left | (left half|window on the left|left side of the screen|half screen left)
+snap_right | (snap|put|move|dock|stick|pin|throw) (this|it|the window|this window) [to|on] the right [side|half] [of the screen]
+snap_right | (right half|window on the right|right side of the screen|half screen right)
+new_tab | (open|give me|make|start|add|create|i need|i want) (a|another|one more) [new|fresh|blank|empty] tab
+new_tab | (new|another|fresh|blank) tab
+close_tab | (close|shut|kill|get rid of|drop|remove) (this|the|this current|the current) (tab|page)
+close_tab | i'm (done|finished) with this tab
+close_tab | i don't need this tab [anymore]
+next_tab | (go|move|switch|flip|jump) to the (next|following|right) tab
+next_tab | (next|following) (tab|one of my tabs)
+next_tab | (one tab|tab) (to the right|over|forward)
+prev_tab | (go|move|switch|flip|jump) [back] to the (previous|last|left|tab before) [tab]
+prev_tab | (previous tab|tab before this|one tab back|back one tab)
+prev_tab | (one tab|tab) (to the left|backward|back)
+reopen_tab | (reopen|restore|bring back|undo closing|get back|recover) (the|my|that) [last] [closed] tab [i [just] closed]
+reopen_tab | i (accidentally closed|closed) (a|my|that|the) tab [by (mistake|accident)] [bring it back]
+reopen_tab | (open|show) the tab i just closed [again]
+new_window | (open|give me|make|start|create|i need) (a|another|one more) [new|fresh|blank] window
+new_window | (new|another|fresh) window
+back | (go|take me|move|get) back [(a|one) page]
+back | (previous|last) page
+back | (go|take me) (back to|to) the (previous|last) page
+back | (return|back) to (the page before|where i was|the last page)
+forward | (go|move|take me) forward [(a|one) page]
+forward | (next page in history|forward one page|page forward|go to the page after)
+refresh | (refresh|reload|update|load) (it|this|the page|this page|the site|this site|this tab|the tab) [again]
+refresh | (the page|this page|this site|it) (is stuck|didn't load|did not load|won't load|isn't loading) [try again]
+refresh | (load it again|hit refresh|do a refresh|refresh this for me)
+zoom_in | zoom in [on (this|it|the page)] [a (bit|little|lot)] [more]
+zoom_in | make (the text|the words|the letters|everything|the page|the font) (bigger|larger) [on this page]
+zoom_in | (the text|this|the font|the writing|it) is too (small|tiny) [to read]
+zoom_in | (i can't|i cannot|can't) read (this|it|that) [it's too small]
+zoom_in | (enlarge|magnify) (the text|the page|this page)
+zoom_out | zoom out [of (this|it|the page)] [a (bit|little|lot)] [more]
+zoom_out | make (the text|the words|the letters|everything|the page|the font) smaller [on this page]
+zoom_out | (the text|this|the font|the writing|it) is too (big|large|huge)
+zoom_reset | (reset|normal|default) [the] zoom
+zoom_reset | (zoom|set zoom|put the zoom) [back] to (normal|default|100|a hundred|100 percent)
+zoom_reset | make the (text|page) (normal|the normal) size [again]
+copy | (copy|grab) (this|it|that|the selection|the selected text|what i selected|what's selected|what is highlighted)
+copy | (put|save) (this|it|the selection) (on|in|to) the clipboard
+paste | (paste|drop|stick|put) (it|this|that|what i copied) (here|in|in here)
+paste | (paste|insert) (it|that|the clipboard|what i copied|what i just copied|from the clipboard)
+cut | cut (this|it|that|the selection|the selected text|what i selected) [out]
+undo | (undo|revert|take back|reverse) (that|it|this|the last (thing|step|change|action)|what i just did|my last change)
+undo | (oops|whoops|oh no|no wait|my bad) [undo] [that] [go back a step]
+undo | (that was|i made) a mistake [undo it]
+undo | (go back|step back) (one|a) step
+redo | (redo|repeat) (that|it|this|the last (thing|step|change|action)|what i undid)
+redo | (undo the undo|bring back what i undid|put that back|do that again)
+select_all | (select|highlight|mark) (everything|all|all of it|all the text|the whole (thing|page|document|text)|the entire (page|document|text))
+save | save (this|it|my work|the file|the document|this file|this document|my changes|the changes|what i have|my progress)
+save | (hit|do a) (save|quick save)
+save | (don't let me lose|keep) (this|my work|my changes)
+find | (find|search|look for) something (on|in) (this page|the page|this document|here)
+find | (open|show|bring up) [the] (find|search) (box|bar) [on this page]
+find | (search|find) (in|on|within) (this|the) (page|document)
+play_pause | (play|pause|resume|stop|continue|start|hold) (the|my|this) (music|song|video|track|playback|audio)
+play_pause | (play|pause|resume) (it|this|music|playback)
+play_pause | (stop|pause) (playing|what is playing|what's playing)
+play_pause | (gaana|music) (roko|bajao|chalao)
+next_track | (next|skip|skip to the next|play the next|go to the next|another) (song|track|one)
+next_track | (skip|skip this|skip it|i don't like this song|change the song|skip this (song|track|one))
+next_track | (play|put on) (something else|a different song|another song)
+prev_track | (previous|play the previous|go to the previous|go back to the last|play the last|last|replay the last) (song|track)
+prev_track | (go back|back) (a|one) (song|track)
+prev_track | play that (song|track) again
+task_view | (show|see|view|display|let me see) [me] (all|everything) [(that is|that's|i have|i've got)] open
+task_view | (what|which) (apps|windows|programs) (are|do i have) (open|running)
+task_view | what (do i have|have i got|is) (open|running) [right now]
+task_view | (show|see|view|list|display) [me] (all|every one of) [of] my (apps|windows|programs)
+task_view | (an overview|overview) of [all] my (windows|apps|open windows)
+show_desktop | (show|go to|take me to|reveal|get me to|let me see) (the|my) desktop
+show_desktop | (hide|minimize|minimise|clear|get rid of) (everything|all [the|my] windows|all windows|all my windows)
+show_desktop | (clear|clean) (the|my) screen
+new_desktop | (make|create|add|open|give me|start|i need) (a|another) [new|fresh|clean] [virtual] desktop
+new_desktop | (new|another) [virtual] (desktop|workspace)
+next_desktop | (go|move|switch|jump|flip) to [the|my] (next|other|second|right) (desktop|workspace)
+next_desktop | (next|other) (desktop|workspace)
+next_desktop | (one desktop|desktop) (to the right|over)
+prev_desktop | (go|move|switch|jump|flip) [back] to [the|my] (previous|last|first|left|main) (desktop|workspace)
+prev_desktop | (previous|last) (desktop|workspace)
+prev_desktop | (one desktop|desktop) (to the left|back)
+close_desktop | (close|remove|get rid of|shut) (this|the current) [virtual] (desktop|workspace)
+screenshot | (take|grab|get|capture|make|snap) (a|me a) (screenshot|screen shot|screen capture|snip|picture of (the|my) screen)
+screenshot | (screenshot|capture|snip|print) (this|the screen|my screen|it|what's on screen|part of the screen)
+screenshot | i (need|want) a (screenshot|screen shot|picture of this)
+start_menu | (open|show|bring up|pull up|go to) [me] the start (menu|button)
+start_menu | (hit|press|click) (start|the start button|the windows key|the windows button)
+web | (google|search for|look up|search) <q>
+web | (search|look) (online|on the web|the web|the internet|on google|on the internet) for <q>
+web | (search|look up|find) <q> (online|on google|on the web|on the internet)
+web | (find|get) me (info|information|something|articles|details) (about|on) <q>
+web | do a (google search|web search|search) (for|on|about) <q>
+web | (find out|look up|google) (what|who|how|when|where|why) <q>
+youtube | (search|look) (youtube|on youtube|in youtube) for <q>
+youtube | (find|play|show|watch|look up|search|put on) <q> on (youtube|yt)
+youtube | (play|watch|find) (a video|videos|some videos|a youtube video) (about|of|on) <q>
+youtube | (youtube|yt) (search|pe) <q>
+other | (open|start|launch) <app> and (write|type|create|make|find|send|play) <q>
+other | (go to|open) <app> then (click|type|search|send|find|delete) <q>
+other | (write|draft|compose|send|reply to) (a|an|the|my) (email|message|letter|poem|essay|report|note) [to <app>] [about <q>]
+other | (rename|move|delete|copy|sort|organize|zip|compress|convert) (the|my|this|all|these) (file|files|folder|folders|photos|documents|downloads) [to|by|into] [<q>]
+other | (book|order|buy|pay|reserve|schedule|cancel) (me|a|an|the|my) (flight|ticket|tickets|table|meeting|room|pizza|subscription|bill) [<q>]
+other | (fill|complete|submit) (in|out|the|this) [the] (form|application|survey|order)
+other | (click|press|tap|select|choose|check|tick) (the|on the|on) (blue|red|first|second|third|last|submit|login|big|green) (button|link|option|box|icon|result)
+other | (how do i|how can i|how to|what does|why does|is it possible to|what is|what's|can windows) (close|open|save|copy|undo|zoom|mute|refresh|scroll|minimize|screenshot|paste) [a|the|this] [tab|window|file|page|key]
+other | (why is|what is|who is|when is|where is|explain|tell me about|summarize|translate|read) (this|the|my) (page|file|error|video|email|document|text|<q>)
+other | (don't|do not|never|please don't|stop trying to) (close|open|save|scroll|mute|touch|move|minimize|refresh|delete) (it|this|that|anything|the window)
+other | (close|quit|minimize|hide) (every|all|all the|everything) [other|my] (tabs|windows|apps|window) (except|but|other than) <app>
+other | (close|save|refresh|mute|copy|scroll) (it|this|the page) (when|after|before|until|if|unless|every|once) <q>
+other | (scroll|go|keep scrolling) [down] (until|till|to) (you|i|the) (see|find|section|chapter|part) [about] <q>
+other | (copy|cut|select|highlight|delete) the (first|second|last|next|third) (paragraph|line|word|sentence|row|column|image|cell)
+other | (save|export|download) (this|it|the file|the page) (as|to|in|into) <q>
+other | (search|look in|look through|find in|check) my (email|emails|inbox|files|photos|messages|notes|calendar|drive) (for|about) <q>
+other | (thanks|thank you|hello|hi|good morning|cool|nice|great|okay|yes|no|never mind|what|sorry|hmm)
+other | (what can you do|who are you|are you there|help me|tell me a joke|how are you|what time is it|what's the weather)
+other | (turn|switch) (on|off) (the wifi|wifi|bluetooth|dark mode|night light|the lights|airplane mode|notifications|focus mode|vpn)
+other | (set|start|create|add) (a|an) (timer|alarm|reminder|event|meeting) (for|at|to) <q>
+other | (change|set|make) (the|my) (wallpaper|brightness|resolution|theme|password|language|default browser|time zone) [to] [<q>]
+other | (shut down|restart|reboot|lock|sleep|log out of|hibernate) (the|my|this) (computer|pc|laptop|machine)
+other | (install|uninstall|update|download|delete|remove) <app>
+other | (draw|paint|sketch|design|build|code|calculate|solve|count|compare|add up) (a|an|the|me a|some) <q>
+other | (add|insert|remove|delete) (a|an|the|this) (row|column|slide|table|image|link|comment|page|picture|chart)
+other | make (the title|this|the heading|the text|it|the selection) (bold|italic|red|blue|centered|underlined|a heading)
+other | (send|share|upload|attach|email) (this|it|the file|my resume|the photo|the screenshot) (to|on|in|with) <app>
+other | (type|enter|write|put) <q> (in|into) the (search box|box|field|name field|chat)
+other | (log|sign) (in|out|into|out of) (to|of|my|<app>) [<app>]
+other | (switch|change|go) to (dark mode|light mode|the settings page|the second tab|tab three|page two|slide five|desktop three|english)
+other | (close|open|mute|play|move) (the first|the second|the third|the last|both|two|three|some) (tab|tabs|window|windows|file|files|email|song)
+other | (play|pause) <q> (at|from) (minute|the start of|chapter) <n>
+other | (the|my|this) (computer|laptop|app|browser|wifi|file) (is|keeps|was) (slow|crashing|broken|missing|deleted|hot)
+other | (i think|maybe|i wonder|remember|it seems|i like|i hate) <q>
+mute | (turn|switch|shut) (off the (speaker|speakers)|the (speaker|speakers) off)
+mute | (mute|silence) the (music|speaker|speakers|video|song)
+vol_down | (lower|reduce|turn down) the (speaker|speakers) [volume]
+vol_up | (raise|increase|turn up) the (speaker|speakers) [volume]
+play_pause | (play|start|resume) [some|the] (songs|music)
+next_track | (skip|change) this (song|track|one) [i (don't like|hate) it]
+other | play [some|a|my] (rap|rock|jazz|folk|sad|happy|classical|bollywood|party) (music|songs|playlist)
+other | (power|turn|switch) (down|off) [the] (computer|pc|laptop|machine|lights|light|tv)
+# Hindi
+scroll_down | [(थोड़ा|और)] नीचे (जाओ|करो|स्क्रॉल करो|ले जाओ|चलो)
+scroll_up | [(थोड़ा|और)] ऊपर (जाओ|करो|स्क्रॉल करो|ले जाओ|चलो)
+vol_up | (आवाज़|आवाज|वॉल्यूम) [थोड़ी] (बढ़ाओ|बढ़ा दो|तेज करो|तेज़ करो)
+vol_down | (आवाज़|आवाज|वॉल्यूम) [थोड़ी] (कम करो|कम कर दो|घटाओ|धीमी करो)
+mute | (आवाज़|आवाज|वॉल्यूम|साउंड) (बंद करो|बंद कर दो|म्यूट करो)
+open | <app> (खोलो|खोल दो|खोलिए|चालू करो|शुरू करो|ओपन करो)
+close_app | <app> (बंद करो|बंद कर दो|क्लोज करो)
+play_pause | (गाना|गाने|संगीत|म्यूजिक) (चलाओ|बजाओ|चालू करो|रोको|बंद करो)
+next_track | (अगला|दूसरा) (गाना|गीत) [चलाओ|बजाओ]
+prev_track | पिछला (गाना|गीत) [चलाओ|बजाओ]
+screenshot | स्क्रीनशॉट (लो|ले लो|लीजिए)
+minimize | (इसे|विंडो|यह विंडो) (छोटा करो|मिनिमाइज करो|छुपाओ)
+maximize | (इसे|विंडो|यह विंडो) (बड़ा करो|मैक्सिमाइज करो)
+new_tab | नया टैब [खोलो]
+close_tab | (यह|ये) टैब बंद करो
+back | (वापस|पीछे) (जाओ|चलो)
+other | (लाइट|पंखा|टीवी|अलार्म|मोबाइल) (बंद करो|चालू करो)
+# Plain instructions
+type | (type|write|enter|input|key in|put) <t>
+type | (type|write|enter|put) [in|down|out] the (text|words|word|number|phrase|sentence) <t>
+type | (type|write|put) (in|down|out) <t>
+type | <t> (likho|type karo|लिखो|टाइप करो|लिख दो)
+key | (press|hit|push|tap|strike|use) [the] <k> [key|button] [once]
+key | <k> (press karo|dabao|दबाओ|प्रेस करो|दबा दो)
+click | (click|press|tap|push|choose|select|pick) [on] [the] <b> [button|link|option]
+click | (click|tap) on [the] <b>
+click | <b> (par click karo|pe click karo|पर क्लिक करो|बटन दबाओ|दबाओ)
+site | (go to|visit|open|browse to|navigate to|load|take me to|show me) [the] [(site|website|page)] <s> [in (the|my) browser]
+site | <s> (kholo|खोलो|open karo|पर जाओ|par jao)
+bold | (make|turn|set) (this|it|the text|the selection|the title) [to] bold
+bold | (bold|bold this|bold the text|bold it)
+italic | (make|turn|set|put) (this|it|the text|the selection) [in|to] (italic|italics)
+italic | (italic|italicize this|italics)
+underline | (underline|underline this|underline it|underline the text|make this underlined)
+print | (print|print out) (this|it|the page|this page|the file|this document|the document|my document)
+print | (i want to|i need to) print (this|it|the page|the document)
+print | (इसे|पेज|फ़ाइल) प्रिंट करो
+scroll_left | scroll [the page] [to the] left [a (bit|little)]
+scroll_left | (move|slide) the page [to the] left
+scroll_right | scroll [the page] [to the] right [a (bit|little)]
+scroll_right | (move|slide) the page [to the] right
+# More ways to say things
+scroll_down | (move|go|come|slide|roll) (down|lower|downwards) [a (bit|little|lot)|slightly]
+scroll_down | show me (the lower part|more|the next part) [of (this|the) page]
+scroll_down | (पेज|page) [को|ko] (नीचे|neeche|niche) (करो|ले जाओ|karo|scroll karo)
+scroll_up | (move|go|come|slide|roll) (up|higher|upwards) [a (bit|little|lot)|slightly]
+scroll_up | (पेज|page) [को|ko] (ऊपर|upar) (करो|ले जाओ|karo|scroll karo)
+top | (go|take me|bring me|jump) to the (start|top|very start|first line) [of (it|this|the page|the document)]
+bottom | (go|take me|bring me|jump) to the (end|bottom|very bottom|last line) [of (it|this|the page|the document)]
+top | (सबसे ऊपर|sabse upar) (जाओ|jao)
+bottom | (सबसे नीचे|sabse neeche) (जाओ|jao)
+vol_up | (increase|raise|boost|amplify) the (sound|volume|audio|noise)
+vol_up | make the (audio|volume|music|speaker) (louder|higher|stronger)
+vol_up | (awaaz|awaz|volume|sound) [thodi|thoda] (badhao|badha do|tez karo)
+vol_down | (decrease|reduce|lessen|lower|bring down) the (sound|volume|audio|noise)
+vol_down | make the (audio|volume|music|speaker) (quieter|softer|lower|weaker)
+vol_down | (awaaz|awaz|volume|sound) [thodi|thoda] (kam karo|kam kar do|ghatao|dheemi karo)
+vol_set | (set|keep|have|leave) the (volume|sound|audio) (at|to|on) <n> [percent]
+vol_set | (वॉल्यूम|आवाज़|volume|awaaz) (को|ko) <n> [प्रतिशत|percent] (पर|par|pe) (करो|सेट करो|रखो|karo|set karo|rakho)
+mute | (make|keep) (the sound|the pc|it|the laptop) (silent|quiet)
+mute | (awaaz|awaz|sound|volume) (band karo|band kar do|mute karo)
+unmute | (let me|i want to) hear (the sound|it|the audio) again
+unmute | (आवाज़|आवाज|awaaz|sound) (वापस|फिर से|wapas|phir se) (चालू करो|chalu karo|on karo)
+open | (open|launch|start|run|bring up|pull up) <app> on (the|my) (screen|computer|pc|laptop)
+open | (have|get) <app> (open|up|opened|started) [on the screen]
+open | <app> (khol do|khol dijiye|open kar do|chala do|chalao|खोल दीजिए|खोलिए ज़रा|ओपन कर दो)
+switch | (go|return|come|move|head|switch) (over|back|across) to <app>
+switch | return to <app>
+switch | <app> (par jao|pe jao|पर जाओ|वापस लाओ)
+minimize | (shrink|hide|tuck|minimize|put) (this|the) window [away|down] [for now|for a while]
+minimize | (window|ise|is window ko|विंडो को|इस विंडो को) (chhota karo|chota karo|minimize karo|छोटा करो|छोटा कर दो|मिनिमाइज कर दो)
+minimize_app | (tuck|hide|put|shrink) <app> (away|down|for now)
+minimize_app | <app> [ko|को] (minimize karo|chhota karo|मिनिमाइज करो|छोटा करो)
+maximize | (make|let) (this|the) window (cover|fill|take) [up] the (whole|entire|full) screen
+maximize | (grow|enlarge|expand|stretch) (this|the) window [to (full|its full|the full) size]
+maximize | (window|ise|is window ko|विंडो को|इस विंडो को) (bada karo|maximize karo|बड़ा करो|बड़ा कर दो|फुल स्क्रीन करो)
+maximize_app | <app> [ko|को] (maximize karo|bada karo|full screen karo|बड़ा करो)
+close | (close|shut|dismiss|exit|quit) (this|the current|the) (window|app|program) [now]
+close | i (don't need|do not need|no longer need|am finished with) this (window|app|program) [anymore]
+close | (window|ye window|yeh app|विंडो|यह विंडो|इस विंडो को) (band karo|band kar do|बंद करो|बंद कर दो)
+close_app | (exit|quit|leave|end|close) [from|out of] <app>
+close_app | <app> [ko|को] (band karo|band kar do|बंद करो|बंद कर दीजिए)
+new_tab | (naya|nayi|ek naya|नया|एक नया) (tab|टैब) (kholo|khol do|banao|open karo|खोलो|खोल दो|बनाओ|ओपन करो)
+new_tab | (can i have|i would like|give me|get me|open up) (a|another|one more) (new|fresh|empty|blank) tab
+close_tab | (this tab|ye tab|yeh tab|is tab ko|इस टैब को|यह टैब) (band karo|band kar do|close karo|बंद करो|बंद कर दो)
+close_tab | (dismiss|shut|discard|end) (this|the current|the open) tab
+close_tab | i (no longer need|am done with) this tab
+next_tab | (move|go|skip) [on|over|along] to the (next|following) tab
+next_tab | (agla|अगला|agle|अगले) (tab|टैब) [par|पर] [jao|जाओ|dikhao|दिखाओ]
+prev_tab | (pichla|पिछला|pichle|पिछले) (tab|टैब) [par|पर] [jao|जाओ|dikhao|दिखाओ]
+prev_tab | (go|move|return) back to the (previous|earlier|last) tab
+reopen_tab | (get|bring|open) [back] the (tab|last tab|page) (i|that i) [just] (closed|shut|lost) [back|again]
+new_window | (nayi|naya|नई|नया) (window|विंडो) (kholo|खोलो|khol do|खोल दो)
+back | (take me|go|bring me|return) [back] to the (page|site) (i was on|before this|from before|before)
+back | (wapas|peeche|pichle page par|वापस|पिछले पेज पर|पीछे) (jao|chalo|जाओ|चलो|ले चलो)
+forward | (aage|आगे) (jao|जाओ|chalo)
+refresh | (load|open|reload|refresh) (this|the) (page|site) (again|one more time|afresh)
+refresh | (page|पेज|ise|इसे) (refresh karo|reload karo|dobara load karo|रिफ्रेश करो|रीलोड करो|फिर से लोड करो)
+zoom_in | (enlarge|increase|magnify|grow) the (text|font|letters|writing|size)
+zoom_in | (zoom in|ज़ूम इन|bada|अक्षर बड़े) (karo|करो|कर दो)
+zoom_out | (shrink|decrease|reduce) the (text|font|letters|writing) [size]
+zoom_out | (zoom out|ज़ूम आउट|अक्षर छोटे) (karo|करो|कर दो)
+copy | (ise|isko|yeh|इसे|इसको|यह) (copy karo|copy kar do|कॉपी करो|कॉपी कर दो)
+paste | (ise|yahan|isko|इसे|यहाँ|यहां) (paste karo|paste kar do|पेस्ट करो|पेस्ट कर दो)
+cut | (ise|इसे) (cut karo|कट करो)
+undo | (undo|revert|reverse|cancel) my (last|latest|most recent) (change|edit|step|action)
+undo | (undo karo|अनडू करो|pichla change wapas lo|पिछला बदलाव हटाओ|इसे वापस करो)
+redo | (redo karo|रीडू करो)
+select_all | (sab|sab kuch|सब|सब कुछ|पूरा टेक्स्ट) (select karo|चुनो|सेलेक्ट करो)
+save | (save|store|keep) (my|the|these) (changes|work|document|edits|file)
+save | (ise|file|isko|फ़ाइल|फाइल|इसे) (save karo|save kar do|सेव करो|सेव कर दो|सहेजो)
+find | (let me|i want to|help me) (find|search for|look for) (a word|some text|a phrase) (on|in) (this|the) (page|document)
+play_pause | (stop|pause|halt|resume|play|freeze) (the|my) (music|song|video|track|playback)
+play_pause | (gaana|gana|music|song|video) (chalao|bajao|roko|chala do|rok do|pause karo|play karo)
+next_track | (move|go|skip) [on|over|ahead] to the next (song|track)
+next_track | (agla|agli) (gaana|gana|song) [chalao|bajao|lagao]
+next_track | (gaana|song|गाना) (badlo|बदलो|skip karo)
+prev_track | (pichla|pichhla) (gaana|gana|song) [chalao|bajao]
+task_view | (show|let me see|display) [me] (every|each|all) [open] (window|windows|apps) [i have|that is open|that are open]
+task_view | (sab|saari|सब|सारी) (windows|apps|विंडो|ऐप) (dikhao|दिखाओ)
+show_desktop | (move|get|put|clear) (everything|every window|all windows|all the windows) (out of the way|away|aside)
+show_desktop | (desktop|डेस्कटॉप) (dikhao|दिखाओ)
+new_desktop | (set up|make|create|add|open) (a|another|one more) (desktop|virtual desktop|workspace)
+new_desktop | (naya|नया) (desktop|डेस्कटॉप) (banao|kholo|बनाओ|खोलो)
+screenshot | (take|snap|grab|capture) (a|one|the) (picture|photo|image|shot) of (the|my|this) screen
+screenshot | (screenshot|screen shot|स्क्रीनशॉट) (lo|le lo|lelo|nikalo|khicho|लो|खींचो)
+start_menu | (start menu|स्टार्ट मेनू) (kholo|खोलो)
+web | (search|look) (on|through) (the internet|the web|google) for <q>
+web | <q> (search karo|google karo|dhundho|khojo|खोजो|सर्च करो|गूगल करो|ढूंढो)
+web | (google|internet|गूगल|इंटरनेट) (par|pe|पर) <q> (search karo|dhundho|खोजो|सर्च करो)
+youtube | (youtube|यूट्यूब) (par|pe|पर) <q> (chalao|search karo|dikhao|चलाओ|खोजो|दिखाओ)
+# Not one command
+other | (write|type|compose|draft) (a|an|the|my) (letter|email|essay|poem|story|report|note|message|reply|speech|song) [to|about|for] [<q>]
+other | (say|send|tell) (hello|hi|thanks|this|a message) to (my|the) (friend|boss|mother|team|teacher)
+other | (reply|respond|answer) to (the|this|my) (last|latest|first|new) (message|email|mail|comment)
+other | (click|press|tap|choose|open|select) the (first|second|third|last|next|blue|red|top) [big|small|blue] (link|result|image|button|one|item|photo)
+other | print (two|three|ten|five|twenty) copies [of <q>] [on both sides]
+other | (make|create|add|insert|draw) (a|an|the) (table|list|chart|house|slide|folder|presentation|website|form) [with|of|for] [<q>]
+other | (open|find|show) the (file|photo|document|email) (i|that i) (was working on|saved|got|sent|downloaded) (yesterday|last week|today)
+other | (delete|remove|erase|clear) (all|the|every|this|these|my) (files|file|emails|photos|history|messages|text|row) [in this folder]
+other | (buy|order|pay for|book) (the|a|this) (first|cheapest|best|item|flight|ticket) [<q>]
+other | (go to|open) the (settings|login|home|profile|second|contact|checkout) (page|tab|screen)
+other | what does (the|this) (<k>|button|key|icon) [key] do
+other | (<app> ko|mummy ko|boss ko|papa ko|दोस्त को|बॉस को|पापा को) (message bhejo|email likho|call karo|मैसेज भेजो|ईमेल लिखो|फोन करो|कॉल करो)
+other | (ye|yeh|is|sab|इस|यह|सब) (file|files|photo|फ़ाइल|फाइल|फोटो) [ko|को] (delete karo|delete kar do|bhejo|डिलीट करो|भेजो|मिटाओ)
+other | (mere liye|मेरे लिए) (ticket|flight|khana|टिकट|फ्लाइट|खाना) (book karo|order karo|बुक करो|ऑर्डर करो|मंगाओ)
+other | (एक|ek|mujhe|मुझे) (चिट्ठी|letter|कविता|report|रिपोर्ट|photo|फोटो) (लिखो|likho|banao|बनाओ|dikhao|दिखाओ)
+other | (aaj|आज|kal|कल) (ka|का) (mausam|मौसम|weather) (kaisa|कैसा|batao|बताओ) [hai|है]
+type | write (<t>|down <t>|out <t>)
+type | (please|just) (type|write) <t>
+site | (browse|head|navigate) [over] to <s>
+minimize | make this (window|app) (disappear|go away|vanish) [for (now|a moment|a while)]
+minimize | (get|move) this window (out of sight|off [the|my] screen) [for now]
+close_tab | (get|take) this tab off [the|my] screen
+close_tab | (this|the) tab (should|can|has to) (go|close|be closed)
+screenshot | (photograph|snapshot) (the|my|this) screen
+vol_up | (bump|push|bring) (it|the volume|the sound) up
+vol_up | (volume|sound|audio) is [really|very|too] (low|weak|quiet) [raise it|bump it [up]]
+vol_down | (volume|sound|audio) is [really|very|too] (high|strong|loud) [lower it|bring it down]
+save | save what i (have|did|wrote|made) [so far|until now]
+other | (press|click|tap) the (first|second|third|fourth|last) (button|link|icon|item|option)
+other | (write|type) (an|a) (email|letter|message|note|reply) to my (boss|teacher|friend|mother|landlord)
